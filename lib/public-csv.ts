@@ -62,6 +62,9 @@ function minutes(value: string) {
 }
 
 export function parseTariff(flag: string, base: string, price: string, extra: string, surcharge: string): Tariff {
+  const missingOvertime = !extra.trim() && !surcharge.trim();
+  extra = clean(extra);
+  surcharge = clean(surcharge);
   const baseMinutes = minutes(base);
   const baseFee = integer(price.replace(/\s*원$/u, ""));
   const extraMinutes = minutes(extra);
@@ -70,7 +73,9 @@ export function parseTariff(flag: string, base: string, price: string, extra: st
   if (flag !== "Y" || !baseMinutes || baseFee === undefined || (baseFee === 0 && !extraFee)) return { kind: "unknown" };
   if (extraMinutes && extraFee !== undefined) return { kind: "paid", baseMinutes, baseFee, extraMinutes, extraFee };
   if ((extra && extraMinutes === undefined) || (surcharge && extraFee === undefined) || extraMinutes || extraFee) return { kind: "unknown" };
-  return { kind: "paid", baseMinutes, baseFee };
+  return missingOvertime && baseFee > 0
+    ? { kind: "paid", baseMinutes, baseFee, proportionalReference: true }
+    : { kind: "paid", baseMinutes, baseFee };
 }
 
 export function safeWebsite(value: string): string | undefined {
@@ -125,7 +130,8 @@ export function normalizeCsv(rows: string[][]) {
   const tariffFlags: Record<string, number> = {};
   for (const [index, row] of records.entries()) {
     if (row.length !== headers.length) throw new Error("CSV 열 개수 불일치: 레코드 " + (index + 1));
-    const get = (column: typeof columns[number]) => clean(row[indexes.get(column)!]);
+    const raw = (column: typeof columns[number]) => row[indexes.get(column)!];
+    const get = (column: typeof columns[number]) => clean(raw(column));
     const type = publicTypes.find((value) => value === get("개방시설유형구분").normalize("NFKC").replace(/\s/gu, ""));
     if (!type) continue;
     rawTypes[type]++;
@@ -145,7 +151,7 @@ export function normalizeCsv(rows: string[][]) {
     names.set(key, {
       id: older?.id ?? index + 1,
       type, name, area, capacity: integer(get("수용가능인원수")) || null, fee: null,
-      tariff: parseTariff(flag, get("사용기준시간"), get("사용료"), get("초과사용단위시간"), get("초과사용료")),
+      tariff: parseTariff(flag, get("사용기준시간"), get("사용료"), raw("초과사용단위시간"), raw("초과사용료")),
       coordinates: coordinates(get("위도"), get("경도")),
       amenities: get("부대시설정보").split("+").map((value) => value.trim()).filter(Boolean),
       publicDetails: {

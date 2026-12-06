@@ -1,12 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import dynamic from "next/dynamic";
 import { ArrowDownUp, Building2, Clock3, Info, MapPin, Search, Sparkles, Users, Wallet } from "lucide-react";
 import { facilities as demoFacilities } from "../lib/demo";
-import { isFree, mapPosition, type Facility } from "../lib/facility";
+import { feeQuote, isFree, mapPosition, type Facility, type FeeQuote } from "../lib/facility";
+import { mapMarkers } from "../lib/map-model";
 import { placeMessages, placeQuery, validCoordinates, type Place, type PlaceError, type PlaceResponse } from "../lib/places";
-import { analyzeSearch, examples, parseQuery, parseUseHours, recommend, unverifiedTravel, useHoursError, type Criteria, type Sort } from "../lib/search";
-import KakaoMapPanel from "./kakao-map";
+import { analyzeSearch, examples, parseQuery, parseUseHours, recommend, unverifiedBudget, unverifiedTravel, useHoursError, type Criteria, type Sort } from "../lib/search";
+const LeafletMapPanel = dynamic(() => import("./leaflet-map"), {
+  ssr: false,
+  loading: () => <div className="map leaflet-status" role="status">지도를 불러오는 중입니다.</div>,
+});
 
 const initialCriteria: Criteria = { origin: "서울역", mode: "대중교통" };
 const formatWon = (fee: number) => `${fee.toLocaleString("ko-KR")}원`;
@@ -22,8 +27,42 @@ const formatMinutes = (minutes: number) => minutes % 60 ? `${minutes}분` : `${m
 
 function feeLabel(facility: Facility, hourlyFee: number | undefined) {
   if (isFree(facility)) return "무료";
-  if (facility.tariff?.kind === "paid") return `기본 ${formatMinutes(facility.tariff.baseMinutes)} ${formatWon(facility.tariff.baseFee)}`;
+  if (facility.tariff?.kind === "paid") return `${formatMinutes(facility.tariff.baseMinutes)} ${formatWon(facility.tariff.baseFee)}`;
   return hourlyFee === undefined ? "요금 확인 필요" : formatWon(hourlyFee);
+}
+
+function feeDisplay(quote: FeeQuote) {
+  switch (quote.status) {
+    case "free": return { label: "총 이용요금", value: "무료" };
+    case "calculated": return { label: "계산 가능한 예상 요금", value: formatWon(quote.amount) };
+    case "reference": return { label: "참고용 추정 금액", value: formatWon(quote.amount) };
+    case "unknown": return { label: "총 이용요금", value: quote.needsDuration ? "이용시간 입력 필요" : "요금 확인 필요" };
+  }
+}
+
+function FeeSummary({ facility, useHours, quote }: { facility: Facility; useHours?: number; quote: FeeQuote }) {
+  const tariff = facility.tariff;
+  const base = tariff?.kind === "paid" ? `${formatMinutes(tariff.baseMinutes)} ${formatWon(tariff.baseFee)}` : null;
+  let basis: string;
+  if (quote.status === "free") basis = "시설 데이터에 무료로 등록되어 있습니다.";
+  else if (quote.status === "reference" && base) {
+    basis = `기본 ${base}을 희망 이용시간 ${useHours}시간에 비례 적용한 금액입니다.`;
+  } else if (quote.status === "calculated" && tariff?.kind === "paid" && useHours !== undefined) {
+    const overtime = useHours * 60 - tariff.baseMinutes;
+    basis = overtime > 0 && tariff.extraMinutes !== undefined && tariff.extraFee !== undefined
+      ? `기본 ${base} + 초과 ${formatMinutes(tariff.extraMinutes)}당 ${formatWon(tariff.extraFee)} × ${Math.round(overtime / tariff.extraMinutes)}회`
+      : `희망 이용시간이 기본 이용시간 이내이므로 기본 이용요금 ${formatWon(tariff.baseFee)}을 적용했습니다.`;
+  } else if (quote.status === "calculated" && facility.fee !== null) {
+    basis = `시간당 ${formatWon(facility.fee)} × ${useHours}시간`;
+  } else {
+    basis = quote.status === "unknown" && quote.needsDuration
+      ? "희망 이용시간을 입력하면 계산 가능한 요금을 확인할 수 있습니다."
+      : "등록된 요금 조건만으로는 총액을 계산할 수 없습니다. 실제 이용요금은 시설에 확인해 주세요.";
+  }
+  return <div className="fee-basis">
+    <p><strong>요금 계산 근거</strong> {basis}</p>
+    {quote.status === "reference" && <p>초과요금 정보가 없어 실제 이용요금은 시설에 확인해야 합니다.</p>}
+  </div>;
 }
 
 function FacilityDetails({ facility, today }: { facility: Facility; today: string }) {
@@ -31,12 +70,16 @@ function FacilityDetails({ facility, today }: { facility: Facility; today: strin
   if (!details) return null;
   const tariff = facility.tariff;
   const stale = details.date && Date.parse(today) - Date.parse(details.date) > 180 * 86400000;
-  return <details className="facility-details">
-    <summary>운영 및 신청 정보</summary>
+  return <div className="facility-details">
+    <strong>이용 안내</strong>
+    <dl className="operating-hours">
+      <div><dt>평일 운영시간</dt><dd>{details.weekday ?? "확인 필요"}</dd></div>
+      <div><dt>주말 운영시간</dt><dd>{details.weekend ?? "확인 필요"}</dd></div>
+      <div><dt>휴관일</dt><dd>{details.closed?.split("+").join(" · ") ?? "확인 필요"}</dd></div>
+    </dl>
+    <details>
+    <summary>신청 및 관리기관 정보</summary>
     <dl>
-      <div><dt>평일 운영</dt><dd>{details.weekday ?? "확인 필요"}</dd></div>
-      <div><dt>주말 운영</dt><dd>{details.weekend ?? "확인 필요"}</dd></div>
-      <div><dt>휴관일</dt><dd>{details.closed ?? "확인 필요"}</dd></div>
       <div><dt>신청방법</dt><dd>{details.application ?? "확인 필요"}</dd></div>
       <div><dt>관리기관</dt><dd>{details.agency ?? "확인 필요"}</dd></div>
       <div><dt>안내 전화</dt><dd>{details.phone ?? "확인 필요"}</dd></div>
@@ -49,7 +92,8 @@ function FacilityDetails({ facility, today }: { facility: Facility; today: strin
         ? "확인 필요" : `${formatMinutes(tariff.extraMinutes)}당 ${formatWon(tariff.extraFee)}`}</dd></div>}
     </dl>
     {(stale || !details.date) && <p>방문 전 관리기관에 최신 이용 정보를 확인해 주세요.</p>}
-  </details>;
+    </details>
+  </div>;
 }
 
 export default function FacilitySearch({ publicFacilities, today }: { publicFacilities: Facility[] | null; today: string }) {
@@ -97,14 +141,25 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   const onlyFree = criteria?.freePreference === "only";
   const matches = useMemo(() => invalidDuration ? [] : recommend(scope, activeCriteria, free, sort), [scope, activeCriteria, free, sort, invalidDuration]);
   const travelPending = useMemo(() => !demo && !invalidDuration ? unverifiedTravel(scope, activeCriteria, free, sort) : [], [scope, activeCriteria, free, sort, demo, invalidDuration]);
+  const budgetPending = useMemo(() => !invalidDuration && !missingBudgetDuration ? unverifiedBudget(scope, activeCriteria, free) : [],
+    [scope, activeCriteria, free, invalidDuration, missingBudgetDuration]);
   const diagnosis = useMemo(() => available && criteria && !matches.length && !invalidDuration && !missingBudgetDuration
     ? analyzeSearch(scope, activeCriteria, free)
     : undefined, [available, criteria, matches.length, invalidDuration, missingBudgetDuration, scope, activeCriteria, free]);
   const blockedConditions = diagnosis?.counts.filter(({ count }) => count === 0).map(({ label }) => label);
+  const alternatives = diagnosis?.alternatives.filter(({ facility }) => !budgetPending.some((candidate) => candidate.facility.id === facility.id)) ?? [];
   const display = matches.length ? matches : travelPending;
   const visible = useMemo(() => display.slice(0, limit), [display, limit]);
-  const mapFacilities = useMemo(() => visible.map(({ facility }) => facility), [visible]);
+  const mapFacilities = useMemo(() => mapMarkers(visible.map(({ facility }) => {
+    const fee = feeDisplay(feeQuote(facility, useHours));
+    return {
+      id: facility.id, name: facility.name, address: facility.area, coordinates: facility.coordinates,
+      details: facility.capacity === null ? "수용인원 확인 필요" : `수용인원 ${facility.capacity}명`,
+      fee: `${fee.label} · ${fee.value}`,
+    };
+  })), [visible, useHours]);
   const active = visible.find(({ facility }) => facility.id === selected) ?? visible[0];
+  const activeFee = active && feeDisplay(feeQuote(active.facility, useHours));
   const mapEntries = visible.slice(0, 24).map((entry, index) => ({ entry, index }));
   const activeIndex = visible.findIndex(({ facility }) => facility.id === active?.facility.id);
   if (activeIndex >= 24 && active) mapEntries.push({ entry: active, index: activeIndex });
@@ -237,16 +292,16 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
           {!demo && <section className="conditions location-lookup" aria-labelledby="location-title">
             <h2 id="location-title"><MapPin size={18} aria-hidden="true" /> 기준 출발지</h2>
             <form onSubmit={(event) => { event.preventDefault(); void lookupOrigin(locationInput, true); }}>
-              <label htmlFor="location-input" className="sr-only">출발 장소명 또는 도로명주소</label>
-              <input id="location-input" placeholder="장소명 또는 도로명주소" value={locationInput} maxLength={100}
+              <label htmlFor="location-input" className="sr-only">출발역 또는 지원 장소명</label>
+              <input id="location-input" placeholder="예: 대전역, 부산역" value={locationInput} maxLength={100}
                 aria-describedby="location-status" onChange={(event) => setLocationInput(event.target.value)} />
               <button type="submit" className="source-switch" disabled={lookup?.status === "loading"}>출발지 찾기</button>
             </form>
-            <p id="location-status" role="status">{lookup?.status === "loading" ? "카카오에서 장소를 찾는 중입니다." :
-              placeIssue ? placeMessages[placeIssue] : resolvedOrigin ? `${resolvedOrigin.name} · ${resolvedOrigin.address}` :
-              placeOptions?.length === 0 ? "일치하는 장소가 없습니다. 지역을 포함한 장소명이나 도로명주소로 다시 검색해 주세요." :
+            <p id="location-status" role="status">{lookup?.status === "loading" ? "공개 좌표 목록에서 찾는 중입니다." :
+              placeIssue ? placeMessages[placeIssue] : resolvedOrigin ? <>{resolvedOrigin.name} · {resolvedOrigin.address}{resolvedOrigin.source && <> · <a href={resolvedOrigin.source.url} target="_blank" rel="noopener noreferrer">{resolvedOrigin.source.label}</a></>}</> :
+              placeOptions?.length === 0 ? "현재 지원하는 장소에 없습니다. 대전역처럼 가까운 역 이름으로 다시 검색하거나 시설 목록을 계속 이용해 주세요." :
               placeOptions?.length ? "검색된 장소 중 출발지를 선택해 주세요." :
-              "검색 문장에 출발지를 포함하거나, 여기에서 주소나 시설 이름을 찾아 선택할 수 있습니다."}</p>
+              "전국 주요 역을 검색할 수 있습니다. 검색 문장에 역 이름을 포함하거나 여기에서 선택하세요."}</p>
             {lookup && placeOptions && placeOptions.length > 1 && <ul className="place-options" aria-label="검색된 출발지">
               {placeOptions.map((place) => <li key={place.id}><button type="button"
                 aria-pressed={resolvedOrigin?.id === place.id} onClick={() => { setLookup({ ...lookup, chosen: place }); setSelected(undefined); setLimit(12); }}>
@@ -272,7 +327,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               <div className="section-heading">
                 <div>
                   <h2 id="results-title" ref={resultsHeading} tabIndex={-1}>{criteria ? (!demo && activeCriteria.origin && !resolvedOrigin ? "시설 검색 결과" : "추천 시설") : demo ? "데모 시설 둘러보기" : "전국 공공시설 둘러보기"}</h2>
-                  <p role="status">{matches.length}개 시설{travelPending.length > 0 && ` · 이동시간 미검증 ${travelPending.length}곳`}</p>
+                  <p role="status">{matches.length}개 시설{travelPending.length > 0 && ` · 이동시간 미검증 ${travelPending.length}곳`}{budgetPending.length > 0 && ` · 예산 확인 필요 ${budgetPending.length}곳`}</p>
                   {appliedChange && <p role="status">{appliedChange}</p>}
                 </div>
                 <div className="filters">
@@ -288,7 +343,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               </div>
               <p className="reservation-note">예약 가능 여부는 이용 날짜와 시작 시간을 정한 뒤 시설에 확인해 주세요.</p>
               {diagnosis && <div className="empty diagnosis">
-                <h3>모든 조건을 충족하는 시설이 없어요</h3>
+                <h3>{budgetPending.length ? "모든 조건을 충족한다고 확인된 시설이 없어요" : "모든 조건을 충족하는 시설이 없어요"}</h3>
                 <p>{!demo && activeCriteria.maxMinutes !== undefined ? "교통 경로 API가 연결되지 않아 이동시간 조건을 확인할 수 없습니다." : blockedConditions?.length
                   ? `충족하는 시설이 없는 조건 · ${blockedConditions.join(", ")}`
                   : "각 조건을 충족하는 시설은 있지만 모든 조건을 동시에 충족하는 시설은 없습니다."}</p>
@@ -314,10 +369,10 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                     </li>
                   ))}</ul>
                 </section>}
-                {diagnosis.alternatives.length > 0 && <section>
+                {alternatives.length > 0 && <section>
                   <h4>참고용 대안</h4>
                   <p>미충족 조건이 적은 시설부터 표시합니다.</p>
-                  <ul>{diagnosis.alternatives.map(({ facility, minutes, failures }) => (
+                  <ul>{alternatives.map(({ facility, minutes, failures }) => (
                     <li key={facility.id}>
                       <strong>{facility.name}</strong>
                       <p>{facility.capacity === null ? "수용인원 확인 필요" : `${facility.capacity}명 수용`}{minutes !== undefined && ` · 약 ${minutes}분`} · {isFree(facility) ? "무료" : facility.tariff?.kind === "paid" ? "유료" : facility.fee === null ? "요금 확인 필요" : `시간당 ${formatWon(facility.fee)}`}</p>
@@ -331,7 +386,10 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               {available && !criteria && matches.length === 0 && !invalidDuration && <div className="empty"><p>조건에 맞는 시설이 없어요.</p></div>}
               {!matches.length && travelPending.length > 0 && <div className="unverified-heading"><h3>이동시간 미검증 시설</h3><p>나머지 검색 조건을 충족한 후보입니다. 직선거리와 실제 이동 경로·소요시간은 다를 수 있습니다.</p></div>}
               <ol className="cards">
-                {visible.map(({ facility, minutes, distance, hourlyFee, totalFee }, index) => (
+                {visible.map(({ facility, minutes, distance, hourlyFee }, index) => {
+                  const quote = feeQuote(facility, useHours);
+                  const fee = feeDisplay(quote);
+                  return (
                   <li key={facility.id} className={active?.facility.id === facility.id ? "card selected" : "card"}>
                     <div className="card-header">
                       <span className="marker-number" aria-hidden="true">{index + 1}</span>
@@ -343,11 +401,11 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                       <div><dt><Users size={15} aria-hidden="true" /> 수용인원</dt><dd>{facility.capacity === null ? "확인 필요" : `${facility.capacity}명`}</dd></div>
                       <div><dt><Clock3 size={15} aria-hidden="true" /> {distance === undefined ? "이동시간" : "직선거리"}</dt><dd>
                         {distance !== undefined ? `${activeCriteria.origin}에서 ${distance.toFixed(1)}km` : minutes !== undefined ? `약 ${minutes}분` : activeCriteria.origin ? "미검증" : "출발지 미지정"}</dd></div>
-                      <div><dt><Wallet size={15} aria-hidden="true" /> {demo ? "시간당 이용요금" : "이용요금 기준"}</dt><dd>{feeLabel(facility, hourlyFee)}</dd></div>
+                      <div><dt><Wallet size={15} aria-hidden="true" /> {demo ? "시간당 이용요금" : "기본 이용요금"}</dt><dd>{feeLabel(facility, hourlyFee)}</dd></div>
                       <div><dt>희망 이용시간</dt><dd>{useHours === undefined ? "미지정" : `${useHours}시간`}</dd></div>
-                      <div><dt>총 예상 이용요금</dt><dd>{totalFee !== undefined ? formatWon(totalFee) :
-                        isFree(facility) ? "무료" : useHours === undefined && (facility.tariff?.kind === "paid" || facility.fee !== null) ? "이용시간 입력 필요" : "요금 확인 필요"}</dd></div>
+                      <div><dt>{fee.label}</dt><dd>{fee.value}</dd></div>
                     </dl>
+                    <FeeSummary facility={facility} useHours={useHours} quote={quote} />
                     <p className="recommendation"><strong>{matches.length ? "추천 이유" : "후보 정보"}</strong> {[
                       facility.capacity !== null && `${facility.capacity}명 수용`,
                       minutes !== undefined && `${activeCriteria.origin}에서 ${activeCriteria.mode} 약 ${minutes}분`,
@@ -360,13 +418,31 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                     {!demo && <p className="facility-source">공공데이터포털 · 기준일 {facility.publicDetails?.date ?? "확인 필요"}{!validCoordinates(facility.coordinates) && " · 좌표 확인 필요"}</p>}
                     <FacilityDetails facility={facility} today={today} />
                   </li>
-                ))}
+                ); })}
               </ol>
-              {visible.length < display.length && <button type="button" className="source-switch more-results" onClick={() => setLimit(limit + 12)}>시설 더 보기</button>}
+              {budgetPending.length > 0 && <section className="budget-pending" aria-labelledby="budget-pending-title">
+                <div className="unverified-heading"><h3 id="budget-pending-title">예산 확인 필요 시설</h3>
+                  <p>등록된 요금 정보만으로는 예산 충족 여부를 확인할 수 없는 시설입니다.</p></div>
+                <ul className="cards">{budgetPending.slice(0, limit).map(({ facility, hourlyFee, budgetChecks, travelUnverified }) => {
+                  const quote = feeQuote(facility, useHours);
+                  const fee = feeDisplay(quote);
+                  return <li className="card" key={facility.id}>
+                    <h3>{facility.name}</h3>
+                    <p className="facility-source">{facility.area} · {budgetChecks.join(" · ")}{travelUnverified && " · 이동시간 미검증"}</p>
+                    <dl className="stats">
+                      <div><dt>기본 이용요금</dt><dd>{feeLabel(facility, hourlyFee)}</dd></div>
+                      <div><dt>{fee.label}</dt><dd>{fee.value}</dd></div>
+                    </dl>
+                    <FeeSummary facility={facility} useHours={useHours} quote={quote} />
+                    <FacilityDetails facility={facility} today={today} />
+                  </li>;
+                })}</ul>
+              </section>}
+              {(visible.length < display.length || budgetPending.length > limit) && <button type="button" className="source-switch more-results" onClick={() => setLimit(limit + 12)}>시설 더 보기</button>}
             </section>
             <section className="map-panel" aria-labelledby="map-title">
-              <div className="map-head"><h2 id="map-title"><MapPin size={20} aria-hidden="true" /> 시설 위치</h2><span>{demo ? "가상 위치도" : "카카오 지도"}</span></div>
-              {!demo ? <KakaoMapPanel facilities={mapFacilities} origin={resolvedOrigin} selected={selected}
+              <div className="map-head"><h2 id="map-title"><MapPin size={20} aria-hidden="true" /> 시설 위치</h2><span>{demo ? "가상 위치도" : "OpenStreetMap"}</span></div>
+              {!demo ? <LeafletMapPanel facilities={mapFacilities} origin={resolvedOrigin} selected={selected}
                 selection={selection} onSelect={selectFacility} /> : <div className="map">
                 {demo && <><div className="map-grid" aria-hidden="true" />
                   <span className="map-label jung" aria-hidden="true">중구</span>
@@ -381,8 +457,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               </div>}
               <div className="map-caption" aria-live="polite">
                 {active ? <><strong>{active.facility.name}</strong><span>{active.facility.area}{active.minutes !== undefined && ` · ${activeCriteria.origin} 출발 약 ${active.minutes}분`}</span>
-                  <span>{active.facility.capacity === null ? "수용인원 확인 필요" : `수용인원 ${active.facility.capacity}명`} · {active.totalFee === undefined ? feeLabel(active.facility, active.hourlyFee) : `총 예상 요금 ${formatWon(active.totalFee)}`}</span>
-                  {!demo && validCoordinates(active.facility.coordinates) && <a href={`https://map.kakao.com/link/map/${encodeURIComponent(active.facility.name)},${active.facility.coordinates.latitude},${active.facility.coordinates.longitude}`} target="_blank" rel="noopener noreferrer">카카오맵에서 위치 확인 (새 창)</a>}
+                  <span>{active.facility.capacity === null ? "수용인원 확인 필요" : `수용인원 ${active.facility.capacity}명`} · {activeFee?.label} {activeFee?.value}</span>
+                  {!demo && validCoordinates(active.facility.coordinates) && <a href={`https://www.openstreetmap.org/?mlat=${active.facility.coordinates.latitude}&mlon=${active.facility.coordinates.longitude}#map=17/${active.facility.coordinates.latitude}/${active.facility.coordinates.longitude}`} target="_blank" rel="noopener noreferrer">OpenStreetMap에서 위치 확인 (새 창)</a>}
                 </> : <span>{resolvedOrigin ? `출발지 · ${resolvedOrigin.name}` : "표시할 시설이 없습니다."}</span>}
               </div>
             </section>

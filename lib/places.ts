@@ -1,15 +1,12 @@
 export type Coordinates = { latitude: number; longitude: number };
-export type Place = { id: string; name: string; address: string; coordinates: Coordinates };
-export type PlaceError = "invalid" | "unconfigured" | "auth" | "limited" | "timeout" | "network";
+export type Place = { id: string; name: string; address: string; coordinates: Coordinates; source?: { label: string; url: string } };
+export type PlaceError = "invalid" | "timeout" | "network";
 export type PlaceResponse = { places: Place[] } | { error: PlaceError };
 
 export const placeMessages: Record<PlaceError, string> = {
   invalid: "장소명이나 도로명주소를 2~100자로 입력해 주세요.",
-  unconfigured: "장소 검색 키가 설정되지 않았습니다. 시설 목록은 계속 이용할 수 있습니다.",
-  auth: "카카오 장소 검색 인증에 실패했습니다. 서비스의 REST API 설정을 확인해 주세요.",
-  limited: "장소 검색 사용량 한도에 도달했습니다. 잠시 후 다시 시도해 주세요.",
   timeout: "장소 검색 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.",
-  network: "카카오 장소 검색에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.",
+  network: "출발지 검색에 연결할 수 없습니다. 시설 목록은 계속 이용할 수 있습니다.",
 };
 
 export function placeQuery(value: string) {

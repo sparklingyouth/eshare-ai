@@ -232,3 +232,22 @@ export function unverifiedTravel(facilities: readonly Facility[], criteria: Crit
   return recommend(facilities, { ...criteria, maxMinutes: undefined }, freeOnly, sort)
     .filter(({ minutes }) => minutes === undefined);
 }
+
+export function unverifiedBudget(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean) {
+  if (criteria.maxHourlyFee === undefined && criteria.totalBudget === undefined) return [];
+  const checks = checksFor(criteria, freeOnly);
+  return facilities.flatMap((facility) => {
+    const entry = quote(facility, criteria);
+    const budgetChecks: string[] = [];
+    let travelUnverified = false;
+    for (const { key, check } of checks) {
+      const failure = check(entry);
+      if (!failure) continue;
+      if (failure.required !== undefined) return [];
+      if (key === "totalBudget" || key === "maxHourlyFee") budgetChecks.push(failure.detail);
+      else if (key === "maxMinutes") travelUnverified = true;
+      else return [];
+    }
+    return budgetChecks.length ? [{ ...entry, budgetChecks, travelUnverified }] : [];
+  });
+}

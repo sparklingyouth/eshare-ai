@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { estimateFee, isFree, publicTypes, type Facility } from "../lib/facility";
+import { estimateFee, feeQuote, isFree, publicTypes, type Facility } from "../lib/facility";
 import { coordinates, normalizeCsv, parseCsv, parseTariff, readCsv, safeWebsite } from "../lib/public-csv";
-import { analyzeSearch, parseQuery, recommend, unverifiedTravel, type Criteria } from "../lib/search";
+import { analyzeSearch, parseQuery, recommend, unverifiedBudget, unverifiedTravel, type Criteria } from "../lib/search";
 
 const paid: Facility = {
   id: 1, name: "테스트 시설", type: "회의실", area: "서울특별시", capacity: 50,
@@ -20,6 +20,44 @@ test("기본요금, 초과요금, 계산할 수 없는 이용시간을 구분한
   assert.equal(estimateFee(basic, 3), undefined);
   assert.deepEqual(parseTariff("Y", "협의", "40000", "", ""), { kind: "unknown" });
   assert.deepEqual(parseTariff("Y", "2시간", "40000", "30분", "별도"), { kind: "unknown" });
+});
+
+test("요금 상태와 기본시간 초과 참고 추정액을 계산 결과와 구분한다", () => {
+  const basic = { ...paid, tariff: parseTariff("Y", "1시간", "30000", "", "") };
+  assert.deepEqual(feeQuote({ ...paid, tariff: parseTariff("N", "", "", "", "") }, 2), { status: "free" });
+  assert.deepEqual(feeQuote(basic, 0.5), { status: "calculated", amount: 30000 });
+  assert.deepEqual(feeQuote(basic, 1), { status: "calculated", amount: 30000 });
+  assert.deepEqual(feeQuote(basic, 2), { status: "reference", amount: 60000 });
+  assert.deepEqual(feeQuote(basic, 1.5), { status: "reference", amount: 45000 });
+  assert.equal(estimateFee(basic, 2), undefined);
+  assert.deepEqual(feeQuote(paid, 3), { status: "calculated", amount: 50000 });
+  assert.deepEqual(feeQuote(paid, 2.25), { status: "unknown", needsDuration: false });
+  assert.deepEqual(feeQuote(basic, undefined), { status: "unknown", needsDuration: true });
+  assert.deepEqual(feeQuote(basic, Infinity), { status: "unknown", needsDuration: false });
+});
+
+test("초과요금이 일부만 비었거나 불명확하고 누락 여부를 알 수 없으면 추정하지 않는다", () => {
+  for (const [unit, fee] of [["30분", ""], ["", "2000"], ["없음", ""], ["0", "0"], ["협의", ""], ["30분", "별도 문의"]]) {
+    assert.equal(feeQuote({ ...paid, tariff: parseTariff("Y", "1", "30000", unit, fee) }, 2).status, "unknown");
+  }
+  assert.equal(feeQuote({ ...paid, tariff: { kind: "paid", baseMinutes: 60, baseFee: 30000 } }, 2).status, "unknown");
+  assert.equal(feeQuote({ ...paid, tariff: parseTariff("Y", "1", "협의", "", "") }, 2).status, "unknown");
+});
+
+test("참고 추정액이 예산보다 높거나 낮아도 예산 충족과 조건 완화에 합산하지 않는다", () => {
+  const basic = { ...paid, tariff: parseTariff("Y", "1", "30000", "", "") };
+  for (const totalBudget of [59999, 60000, 60001]) {
+    const criteria: Criteria = { type: "회의실", mode: "대중교통", useHours: 2, totalBudget };
+    assert.deepEqual(recommend([basic], criteria, false, "fee"), []);
+    assert.equal(unverifiedBudget([basic], criteria, false)[0].facility.id, basic.id);
+    assert.equal(analyzeSearch([basic], criteria, false).relaxations[0].count, 0);
+    assert.deepEqual(unverifiedBudget([basic], { ...criteria, maxHourlyFee: 29999 }, false), []);
+    assert.deepEqual(unverifiedBudget([basic], { ...criteria, people: 51 }, false), []);
+    assert.deepEqual(unverifiedBudget([basic], criteria, true), []);
+    assert.equal(unverifiedBudget([basic], { ...criteria, origin: "서울역", maxMinutes: 20 }, false)[0].travelUnverified, true);
+  }
+  const longBase = { ...paid, tariff: parseTariff("Y", "30분", "15000", "", "") };
+  assert.equal(unverifiedBudget([longBase], { mode: "대중교통", useHours: 0.5, maxHourlyFee: 35000 }, false)[0].budgetChecks[0], "1시간 이용요금 확인 필요");
 });
 
 test("무료 표시가 명확한 경우만 무료로 분류하고 예산과 인원을 검증한다", () => {

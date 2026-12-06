@@ -10,7 +10,7 @@ export type FacilityType = typeof types[number];
 
 export type Tariff =
   | { kind: "free" | "unknown" }
-  | { kind: "paid"; baseMinutes: number; baseFee: number; extraMinutes?: number; extraFee?: number };
+  | { kind: "paid"; baseMinutes: number; baseFee: number; extraMinutes?: number; extraFee?: number; proportionalReference?: true };
 
 export type Facility = {
   id: number;
@@ -59,4 +59,28 @@ export function estimateFee(facility: Facility, hours: number | undefined): numb
   if (Math.abs(blocks - rounded) > 1e-8) return undefined;
   const total = tariff.baseFee + rounded * tariff.extraFee;
   return Number.isSafeInteger(total) ? total : undefined;
+}
+
+export type FeeQuote =
+  | { status: "free" }
+  | { status: "calculated"; amount: number }
+  | { status: "reference"; amount: number }
+  | { status: "unknown"; needsDuration: boolean };
+
+export function feeQuote(facility: Facility, hours: number | undefined): FeeQuote {
+  if (isFree(facility)) return { status: "free" };
+  const tariff = facility.tariff;
+  if (hours === undefined || !Number.isFinite(hours) || hours <= 0) {
+    return { status: "unknown", needsDuration: hours === undefined && (tariff?.kind === "paid" || facility.fee !== null) };
+  }
+  const calculated = estimateFee(facility, hours);
+  if (calculated !== undefined) return { status: "calculated", amount: calculated };
+  if (tariff?.kind === "paid" && tariff.proportionalReference &&
+    tariff.extraMinutes === undefined && tariff.extraFee === undefined &&
+    Number.isSafeInteger(tariff.baseMinutes) && tariff.baseMinutes > 0 &&
+    Number.isSafeInteger(tariff.baseFee) && tariff.baseFee > 0 && hours * 60 > tariff.baseMinutes) {
+    const amount = Math.round((hours * 60 / tariff.baseMinutes) * tariff.baseFee);
+    if (Number.isSafeInteger(amount)) return { status: "reference", amount };
+  }
+  return { status: "unknown", needsDuration: false };
 }
