@@ -7,6 +7,7 @@ export type Criteria = {
   originCoordinates?: Coordinates;
   mode: Mode;
   maxMinutes?: number;
+  maxDistance?: number;
   type?: FacilityType;
   people?: number;
   useHours?: number;
@@ -14,6 +15,12 @@ export type Criteria = {
   totalBudget?: number;
   freePreference?: "prefer" | "only";
   cheapest?: boolean;
+  amenities?: string[];
+  preferredAmenities?: string[];
+  date?: string;
+  startTime?: string;
+  timeWindow?: string;
+  unverifiedRequirements?: string[];
 };
 
 export type Sort = "time" | "fee" | "capacity";
@@ -48,7 +55,7 @@ function readBudget(query: string, prefix: RegExp) {
   return Number.isSafeInteger(won) ? won : NaN;
 }
 
-export function parseQuery(input: string, { demo = false, regions = [] }: { demo?: boolean; regions?: string[] } = {}): { criteria: Criteria } | { error: string } {
+export function parseQuery(input: string, { demo = false, regions = [], partial = false }: { demo?: boolean; regions?: string[]; partial?: boolean } = {}): { criteria: Criteria } | { error: string } {
   const query = input.trim();
   if (!query) return { error: "찾으려는 시설의 조건을 한 문장으로 입력해 주세요." };
   const place = extractOrigin(query);
@@ -75,10 +82,10 @@ export function parseQuery(input: string, { demo = false, regions = [] }: { demo
   if ([maxMinutes, people].some((value) => value !== undefined && (!Number.isSafeInteger(value) || value <= 0))) {
     return { error: "이동시간과 인원은 1 이상의 정수로 입력해 주세요." };
   }
-  if (maxMinutes !== undefined && !origin) {
+  if (maxMinutes !== undefined && !origin && !partial) {
     return { error: "이동시간 조건과 함께 출발 장소를 입력해 주세요. 예: 대전역에서 20분 이내" };
   }
-  if (!type) return { error: "시설 유형을 알려 주세요. 회의실, 강의실, 강당, 다목적실, 전시실을 검색할 수 있어요." };
+  if (!type && !partial) return { error: "시설 유형을 알려 주세요. 회의실, 강의실, 강당, 다목적실, 전시실을 검색할 수 있어요." };
   const maxHourlyFee = readBudget(query, hourlyPrefix);
   const totalBudget = readBudget(query, totalPrefix);
   if (Number.isNaN(maxHourlyFee) || Number.isNaN(totalBudget)) return { error: budgetError };
@@ -101,7 +108,7 @@ function quote(facility: Facility, criteria: Criteria) {
 
 type Quote = ReturnType<typeof quote>;
 type Limit = "maxMinutes" | "maxHourlyFee" | "totalBudget";
-type CheckKey = Limit | "type" | "people" | "useHours" | "free";
+type CheckKey = Limit | "type" | "people" | "useHours" | "free" | "maxDistance" | "amenities" | "schedule" | "required";
 type Failure = { detail: string; gap: number; required?: number };
 type Check = { key: CheckKey; label: string; check: (entry: Quote) => Failure | undefined };
 
@@ -113,6 +120,8 @@ const upperLimits = {
 } satisfies Record<Limit, { label: string; actual: (entry: Quote) => number | undefined; format: (value: number) => string; unknown: string }>;
 
 const limitKeys: Limit[] = ["maxMinutes", "maxHourlyFee", "totalBudget"];
+const amenityText = (value: string) => value.toLowerCase().replace(/[^가-힣a-z0-9]/gu, "").replace(/빔프로젝터/gu, "프로젝터");
+const hasAmenity = (facility: Facility, item: string) => facility.amenities.some((value) => amenityText(value).includes(amenityText(item)));
 
 function checksFor(criteria: Criteria, freeOnly: boolean): Check[] {
   const { type, people, useHours } = criteria;
@@ -120,6 +129,27 @@ function checksFor(criteria: Criteria, freeOnly: boolean): Check[] {
   if (type) {
     checks.push({ key: "type", label: `시설 유형 · ${type}`, check: ({ facility }) =>
       facility.type !== type ? { detail: `시설 유형 ${facility.type}`, gap: 1 } : undefined });
+  }
+  if (criteria.maxDistance !== undefined) {
+    const limit = criteria.maxDistance;
+    checks.push({ key: "maxDistance", label: `직선거리 · ${limit}km 이내`, check: ({ distance }) =>
+      distance === undefined ? { detail: "출발지 또는 시설 좌표 확인 필요", gap: Infinity } :
+      distance > limit ? { detail: `직선거리 약 ${distance.toFixed(2)}km`, gap: (distance - limit) / Math.max(1, limit) } : undefined });
+  }
+  if (criteria.amenities?.length) {
+    const requested = criteria.amenities;
+    checks.push({ key: "amenities", label: `부대시설 · ${requested.join(", ")}`, check: ({ facility }) => {
+      const missing = requested.filter((item) => !hasAmenity(facility, item));
+      return missing.length ? { detail: `부대시설 확인 필요 · ${missing.join(", ")}`, gap: missing.length } : undefined;
+    } });
+  }
+  if (criteria.date || criteria.startTime || criteria.timeWindow) {
+    checks.push({ key: "schedule", label: "희망 일정", check: () =>
+      ({ detail: "희망 일정의 운영·예약 가능 여부 확인 필요", gap: Infinity }) });
+  }
+  if (criteria.unverifiedRequirements?.length) {
+    checks.push({ key: "required", label: "추가 필수 조건", check: () =>
+      ({ detail: `시설에 확인 필요 · ${criteria.unverifiedRequirements?.join(", ")}`, gap: Infinity }) });
   }
   for (const key of limitKeys) {
     const limit = criteria[key];
@@ -217,6 +247,12 @@ export function recommend(
       if (criteria.freePreference === "prefer" && aFree !== bFree) {
         return aFree ? -1 : 1;
       }
+      if (sort === "time" && criteria.preferredAmenities?.length) {
+        const items = criteria.preferredAmenities;
+        const preferred = items.filter((item) => hasAmenity(b.facility, item)).length -
+          items.filter((item) => hasAmenity(a.facility, item)).length;
+        if (preferred) return preferred;
+      }
       if (sort === "fee") {
         const aFee = (criteria.useHours === undefined ? a.hourlyFee : a.totalFee) ?? Infinity;
         const bFee = (criteria.useHours === undefined ? b.hourlyFee : b.totalFee) ?? Infinity;
@@ -231,6 +267,16 @@ export function unverifiedTravel(facilities: readonly Facility[], criteria: Crit
   if (criteria.maxMinutes === undefined) return [];
   return recommend(facilities, { ...criteria, maxMinutes: undefined }, freeOnly, sort)
     .filter(({ minutes }) => minutes === undefined);
+}
+
+export function referenceFacilities(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean, sort: Sort) {
+  const { date, startTime, timeWindow, unverifiedRequirements } = criteria;
+  if (!date && !startTime && !timeWindow && !unverifiedRequirements?.length) {
+    return unverifiedTravel(facilities, criteria, freeOnly, sort);
+  }
+  const withoutSchedule = { ...criteria, date: undefined, startTime: undefined, timeWindow: undefined, unverifiedRequirements: undefined };
+  return recommend(facilities, { ...withoutSchedule, maxMinutes: undefined }, freeOnly, sort).filter(({ minutes }) =>
+    criteria.maxMinutes === undefined || minutes === undefined || minutes <= criteria.maxMinutes);
 }
 
 export function unverifiedBudget(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean) {

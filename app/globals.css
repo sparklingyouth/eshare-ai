@@ -67,6 +67,17 @@ h1 strong { color: #164ab1; }
 .leaflet-container .leaflet-control-attribution { color: #31465e; }
 .leaflet-container .leaflet-control-attribution a { color: #174dbb; text-decoration: underline; }
 .location-lookup a { color: var(--blue); text-decoration: underline; }
+.hero .ai-privacy { margin-top: 8px; font-size: .85rem; color: var(--muted); }
+.ai-quota { display: grid; justify-items: center; gap: 3px; margin-top: 9px; font-size: .875rem; color: var(--muted); }
+.ai-quota strong { color: var(--ink); }
+.primary:disabled, .conversation button:disabled { opacity: .55; cursor: not-allowed; }
+.search-actions { flex-wrap: wrap; }
+.conversation { margin-top: 12px; }
+.conversation ol { margin-bottom: 8px; color: var(--muted); font-size: .875rem; overflow-wrap: anywhere; }
+.conversation form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.conversation input { min-width: 0; flex: 1 1 220px; border: 1px solid #a8bedb; border-radius: 7px; padding: 7px 10px; }
+.inferred-type { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.inferred-type select { border: 1px solid #a8bedb; border-radius: 7px; }
 .conditions { margin-top: 19px; padding: 17px 20px; background: white; border: 1px solid var(--line); border-radius: 14px; }
 .conditions h2, .map-head h2 { display: flex; align-items: center; gap: 8px; }
 .conditions dl { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
