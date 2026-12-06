@@ -1,24 +1,6 @@
-export const origins = ["서울역", "용산역", "시청역"] as const;
-export const modes = ["대중교통", "도보", "자동차"] as const;
-export const types = ["회의실", "체육시설", "강의실"] as const;
-export type Origin = typeof origins[number];
-export type Mode = typeof modes[number];
-export type FacilityType = typeof types[number];
+import type { Facility } from "./facility";
 
-export type Facility = {
-  id: number;
-  name: string;
-  area: string;
-  type: FacilityType;
-  capacity: number;
-  fee: number | null;
-  maxUseHours?: number;
-  amenities: string[];
-  position: [number, number];
-  travel: Record<Origin, Record<Mode, number>>;
-};
-
-function travel(seoul: number[], yongsan: number[], cityHall: number[]): Facility["travel"] {
+function travel(seoul: number[], yongsan: number[], cityHall: number[]): NonNullable<Facility["travel"]> {
   const byMode = ([transit, walk, car]: number[]) => ({ 대중교통: transit, 도보: walk, 자동차: car });
   return { 서울역: byMode(seoul), 용산역: byMode(yongsan), 시청역: byMode(cityHall) };
 }

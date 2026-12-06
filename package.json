@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "tsx --test tests/search.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "data:import": "tsx scripts/import-public.ts"
   },
   "dependencies": {
     "lucide-react": "^0.577.0",

@@ -77,9 +77,10 @@ test("이용시간과 요금의 단위를 구분하고 잘못된 값을 안내�
 });
 
 test("지원하지 않는 입력과 잘못된 숫자를 안내한다", () => {
-  for (const input of [" ", "부산역에서 회의실", "회의실 10분 이내", "회의실 0명", "회의실 2.5명", "서울역 맛집"]) {
+  for (const input of [" ", "회의실 10분 이내", "회의실 0명", "회의실 2.5명", "서울역 맛집"]) {
     assert.ok("error" in parseQuery(input), input);
   }
+  assert.ok("error" in parseQuery("부산역에서 회의실", { demo: true }));
 });
 
 test("조건을 만족하는 시설이 없으면 빈 목록을 반환한다", () => {
