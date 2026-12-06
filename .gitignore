@@ -1,0 +1,17 @@
+node_modules/
+/.next/
+/out/
+/coverage/
+/.vercel/
+.env*
+!/.env.example
+/.aws/
+/secrets/
+/credentials/
+*.pem
+*.key
+*.p12
+*.pfx
+*.tsbuildinfo
+next-env.d.ts
+*.log
