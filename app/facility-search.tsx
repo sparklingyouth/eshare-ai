@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import dynamic from "next/dynamic";
 import { ArrowDownUp, Building2, Clock3, Info, MapPin, Search, Sparkles, Users, Wallet } from "lucide-react";
 import { facilities as demoFacilities } from "../lib/demo";
-import { aiMessages, analyzeIntent, mergeIntent, queryLimit, queryText, type AiFailure, type AiResult, type AiUsage, type AiUsageResponse, type IntentPatch } from "../lib/conversation";
+import { analyzeIntent, mergeIntent, queryLimit, queryText, type IntentPatch } from "../lib/conversation";
 import { feeQuote, isFree, mapPosition, publicTypes, type Facility, type FeeQuote } from "../lib/facility";
 import { mapMarkers } from "../lib/map-model";
 import { placeMessages, placeQuery, validCoordinates, type Place, type PlaceError, type PlaceResponse } from "../lib/places";
@@ -97,72 +97,22 @@ function FacilityDetails({ facility, today }: { facility: Facility; today: strin
   </div>;
 }
 
-export default function FacilitySearch({ publicFacilities, today, aiUnavailable }: {
-  publicFacilities: Facility[] | null; today: string; aiUnavailable?: AiFailure;
+export default function FacilitySearch({ publicFacilities, today }: {
+  publicFacilities: Facility[] | null; today: string;
 }) {
   const [demo, setDemo] = useState(false);
   return <SearchScreen key={String(demo)} facilities={demo ? demoFacilities : publicFacilities ?? []}
-    demo={demo} available={demo || publicFacilities !== null} today={today} aiUnavailable={aiUnavailable} toggle={() => setDemo(!demo)} />;
+    demo={demo} available={demo || publicFacilities !== null} today={today} toggle={() => setDemo(!demo)} />;
 }
 
-function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggle }: {
-  facilities: Facility[]; demo: boolean; available: boolean; today: string; aiUnavailable?: AiFailure; toggle: () => void;
+function SearchScreen({ facilities, demo, available, today, toggle }: {
+  facilities: Facility[]; demo: boolean; available: boolean; today: string; toggle: () => void;
 }) {
   const [input, setInput] = useState("");
   const [criteria, setCriteria] = useState<Criteria>();
   const [intent, setIntent] = useState<IntentPatch>({});
   const [followUp, setFollowUp] = useState("");
   const [turns, setTurns] = useState<string[]>([]);
-  const [aiModelVersion, setAiModelVersion] = useState<string>();
-  const [aiReason, setAiReason] = useState<AiFailure | undefined>(aiUnavailable);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [usage, setUsage] = useState<AiUsage>();
-  const [quotaError, setQuotaError] = useState<AiFailure>();
-  const pendingAnalysis = useRef<AbortController>(null);
-  const pendingQuota = useRef<AbortController>(null);
-  const updateUsage = useCallback((next: AiUsage) => {
-    setUsage((current) => {
-      if (!current || next.resetAt > current.resetAt) return next;
-      if (next.resetAt < current.resetAt) return current;
-      const retained = current.blocked !== "minute_limit" || (current.retryAt ?? 0) > Date.now();
-      const blocked = next.blocked ?? (retained ? current.blocked : undefined);
-      return { ...next, remaining: Math.min(current.remaining, next.remaining), blocked,
-        retryAt: blocked === "minute_limit" ? next.retryAt ?? current.retryAt : undefined };
-    });
-    setQuotaError(undefined);
-  }, []);
-  const refreshUsage = useCallback(async () => {
-    if (demo || aiUnavailable || pendingQuota.current) return;
-    const controller = new AbortController();
-    pendingQuota.current = controller;
-    try {
-      const response = await fetch("/api/analyze", {
-        cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(3500)]),
-      });
-      const result = await response.json() as AiUsageResponse;
-      if (controller.signal.aborted) return;
-      if ("usage" in result) updateUsage(result.usage);
-      else setQuotaError(result.reason);
-    } catch {
-      if (!controller.signal.aborted) setQuotaError("store");
-    } finally {
-      if (pendingQuota.current === controller) pendingQuota.current = null;
-    }
-  }, [demo, aiUnavailable, updateUsage]);
-  useEffect(() => {
-    void refreshUsage();
-    const onVisibility = () => { if (document.visibilityState === "visible") void refreshUsage(); };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => { document.removeEventListener("visibilitychange", onVisibility); pendingQuota.current?.abort(); pendingQuota.current = null; };
-  }, [refreshUsage]);
-  useEffect(() => {
-    if (!usage) return;
-    const refreshAt = Math.min(usage.resetAt, usage.retryAt ?? Infinity);
-    const timer = setTimeout(() => { setUsage(undefined); void refreshUsage(); }, Math.max(100, refreshAt - Date.now() + 100));
-    return () => clearTimeout(timer);
-  }, [usage?.resetAt, refreshUsage, usage]);
-  const blocked = aiUnavailable ?? quotaError ?? usage?.blocked;
-  const canUseAi = !demo && !!usage && !blocked && usage.remaining > 0;
   const [error, setError] = useState("");
   const [free, setFree] = useState(false);
   const [sort, setSort] = useState<Sort>("time");
@@ -174,7 +124,7 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
   const [locationInput, setLocationInput] = useState("");
   const [lookup, setLookup] = useState<{ query: string; status: "loading" | "done"; result?: PlaceResponse; chosen?: Place }>();
   const pendingLookup = useRef<AbortController>(null);
-  useEffect(() => () => { pendingLookup.current?.abort(); pendingAnalysis.current?.abort(); }, []);
+  useEffect(() => () => { pendingLookup.current?.abort(); }, []);
   const selectFacility = useCallback((id: number) => {
     setSelected(id);
     setSelection((version) => version + 1);
@@ -276,45 +226,12 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
     setLimit(12);
   }
 
-  async function search(inputText: string, example = false, continuation = false, useAi = false) {
-    if (pendingAnalysis.current) return;
+  function search(inputText: string, example = false, continuation = false) {
     const query = queryText(inputText);
     if (!query) { setError("검색 문장을 1,000자 이하로 입력해 주세요."); return; }
     const basic = analyzeIntent(query, { demo, regions });
     if ("error" in basic) { setError(basic.error); return; }
-    let patch = basic.patch;
-    let reason = demo ? undefined : blocked;
-    let modelVersion: string | undefined;
-    if (useAi && canUseAi) {
-      const controller = new AbortController();
-      pendingAnalysis.current = controller;
-      setAnalyzing(true);
-      try {
-        const response = await fetch("/api/analyze", {
-          method: "POST", headers: { "Content-Type": "text/plain;charset=UTF-8" }, body: query,
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]),
-        });
-        const analysis = await response.json() as AiResult;
-        if (!controller.signal.aborted) {
-          if (analysis.usage) updateUsage(analysis.usage);
-          else if ("reason" in analysis && ["store", "identity", "cookie_config", "missing_key", "unconfirmed", "model"].includes(analysis.reason)) setQuotaError(analysis.reason);
-        }
-        if ("evidence" in analysis && analysis.modelVersion) {
-          const result = analyzeIntent(query, { regions, evidence: analysis.evidence });
-          if ("patch" in result) { patch = result.patch; modelVersion = analysis.modelVersion; }
-          else reason = "format";
-        } else reason = "reason" in analysis ? analysis.reason : "format";
-      } catch {
-        reason = "network";
-        if (!controller.signal.aborted) setQuotaError("store");
-      } finally {
-        if (pendingAnalysis.current === controller) {
-          pendingAnalysis.current = null;
-          setAnalyzing(false);
-        }
-      }
-      if (controller.signal.aborted) return;
-    }
+    const { patch } = basic;
     if (!Object.keys(patch).length) { setError("변경할 조건을 알려 주세요. 예: 참석 인원을 30명으로 변경"); return; }
     const previous = continuation && criteria
       ? { ...intent, ...criteria, mode: intent.mode, useHours, origin: lookup?.query || criteria.origin, region }
@@ -322,8 +239,6 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
     if (continuation && patch.freePreference) setFree(false);
     const next = mergeIntent(previous, patch);
     if (!next.type) { setError("시설 유형이나 이용 목적을 알려 주세요. 예: 직원 교육 장소를 찾아줘."); return; }
-    setAiModelVersion(modelVersion);
-    setAiReason(reason);
     if ((next.maxMinutes !== undefined || next.maxDistance !== undefined) && !next.origin) {
       setError("이동시간이나 직선거리 조건과 함께 출발 장소를 입력해 주세요.");
       return;
@@ -334,18 +249,13 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
   }
 
   function resetSearch() {
-    pendingAnalysis.current?.abort();
-    pendingAnalysis.current = null;
     pendingLookup.current?.abort();
-    setAnalyzing(false);
     setCriteria(undefined);
     setIntent({});
     setInput("");
     setFollowUp("");
     setTurns([]);
     setError("");
-    setAiModelVersion(undefined);
-    setAiReason(demo ? undefined : aiUnavailable);
     setLookup(undefined);
     setLocationInput("");
     setChosenRegion(undefined);
@@ -361,7 +271,7 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    void search(input);
+    search(input);
   }
 
   const conditions = criteria && [
@@ -406,34 +316,19 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
                 onChange={(event) => { setInput(event.target.value); setError(""); }} />
               <div className="search-actions">
                 <span id="search-help">{demo ? "서울역 · 용산역 · 시청역 기준" : "전국 시설 · 회의실, 강의실, 강당, 다목적실, 전시실"}</span>
-                {!demo && <button type="button" className="primary" disabled={!canUseAi || analyzing}
-                  onClick={() => void search(input, false, false, true)}><Search size={18} aria-hidden="true" /> {analyzing ? "조건 분석 중" : "AI 검색"}</button>}
-                <button type="submit" className={demo ? "primary" : "source-switch"} disabled={analyzing}>{demo ? "시설 찾기" : "기본 규칙 검색"}</button>
+                <button type="submit" className="primary"><Search size={18} aria-hidden="true" /> 시설 찾기</button>
               </div>
             </form>
-            {!demo && <>
-              <div className="ai-quota" role="status">
-                <strong>{usage && !quotaError ? `오늘 남은 AI 질문 ${usage.remaining}/${usage.limit}회` : blocked ? "오늘 남은 AI 질문 확인 불가" : "오늘 남은 AI 질문 확인 중"}</strong>
-                {blocked && <span>{aiMessages[blocked]}</span>}
-                {quotaError && !aiUnavailable && <button type="button" className="source-switch" onClick={() => void refreshUsage()}>사용량 다시 확인</button>}
-                <span>일일 한도는 미국 태평양 시간 자정에 초기화됩니다.
-                  {usage && ` 다음 초기화 (한국 시간) ${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(usage.resetAt)}`}</span>
-              </div>
-              <p className="ai-privacy">AI 검색에 제출한 문장은 Google Gemini로 전송됩니다. 개인정보와 비공개 업무정보는 입력하지 마세요.</p>
-            </>}
             {error && <p className="error" id="search-error" role="alert">{error}</p>}
             <div className="examples">
               <span>예시 검색</span>
               {suggestedExamples.map(({ label, query }) => (
-                <button key={label} type="button" disabled={analyzing} onClick={() => { setInput(query); void search(query, true); }}>{label}</button>
+                <button key={label} type="button" onClick={() => { setInput(query); search(query, true); }}>{label}</button>
               ))}
             </div>
           </div>
         </section>
         <div className="shell workspace">
-          <p className="reservation-note" role="status"><strong>{aiModelVersion ? "Gemini 3.5 Flash-Lite" : "기본 규칙 기반 검색"}</strong>
-            {aiModelVersion && <> · 응답 모델 버전 {aiModelVersion}</>}
-            {!demo && aiReason && ` · ${aiMessages[aiReason]}`}</p>
           <aside className="notice"><Info size={19} aria-hidden="true" /><span>
             {demo ? <><strong>데모 모드</strong> · 시설, 요금, 이동시간 및 위치는 가상입니다.</> : <>
               <strong>공공데이터 CSV</strong> · <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 이용합니다. 공유누리 공식 실시간 정보는 제공하지 않습니다.
@@ -459,12 +354,10 @@ function SearchScreen({ facilities, demo, available, today, aiUnavailable, toggl
             </div>}
             <div className="conversation">
               <ol aria-label="이번 검색의 질문">{turns.map((turn, index) => <li key={index}>{turn}</li>)}</ol>
-              <form onSubmit={(event) => { event.preventDefault(); void search(followUp, false, true); }}>
+              <form onSubmit={(event) => { event.preventDefault(); search(followUp, false, true); }}>
                 <label htmlFor="follow-up">추가 질문</label>
                 <input id="follow-up" maxLength={queryLimit} value={followUp} onChange={(event) => setFollowUp(event.target.value)} placeholder="예: 그중 무료인 곳만 보여줘" />
-                {!demo && <button type="button" className="source-switch" disabled={!canUseAi || analyzing}
-                  onClick={() => void search(followUp, false, true, true)}>AI로 조건 변경</button>}
-                <button type="submit" className="source-switch" disabled={analyzing}>{demo ? "조건 변경" : "기본 규칙으로 변경"}</button>
+                <button type="submit" className="source-switch">조건 변경</button>
                 <button type="button" className="source-switch" onClick={resetSearch}>검색 초기화</button>
               </form>
             </div>
