@@ -1,10 +1,21 @@
 export type Coordinates = { latitude: number; longitude: number };
-export type Place = { id: string; name: string; address: string; coordinates: Coordinates; source?: { label: string; url: string } };
+export type Place = { id: string; name: string; address: string; coordinates: Coordinates; source?: { label: string; url: string }; matchedAgency?: string };
+export const originCategories = {
+  rail: "주요 기차역",
+  subway: "지하철역",
+  government: "정부청사 및 중앙행정기관",
+  cityHall: "시청 및 도청",
+  terminal: "공항 및 버스터미널",
+  public: "기타 주요 공공시설",
+} as const;
+export type OriginCategory = keyof typeof originCategories;
+export type RegisteredOrigin = Place & { category: OriginCategory; aliases: string[] };
+export const placeSearchKey = (value: string) => value.normalize("NFKC").toLocaleLowerCase("ko-KR").replace(/[\s()]/gu, "");
 export type PlaceError = "invalid" | "timeout" | "network";
 export type PlaceResponse = { places: Place[] } | { error: PlaceError };
 
 export const placeMessages: Record<PlaceError, string> = {
-  invalid: "장소명이나 도로명주소를 2~100자로 입력해 주세요.",
+  invalid: "장소명이나 주소를 2~100자로 입력해 주세요.",
   timeout: "장소 검색 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.",
   network: "출발지 검색에 연결할 수 없습니다. 시설 목록은 계속 이용할 수 있습니다.",
 };

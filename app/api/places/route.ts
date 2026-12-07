@@ -1,4 +1,4 @@
-import { stationProvider } from "../../../lib/place-provider";
+import { localPlaceProvider } from "../../../lib/place-provider";
 import { placeQuery, type PlaceResponse } from "../../../lib/places";
 
 async function readQuery(request: Request) {
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   const query = await readQuery(request);
   if (!query) return reply({ error: "invalid" }, 400);
   try {
-    return reply({ places: await stationProvider.search(query) });
+    return reply({ places: await localPlaceProvider.search(query) });
   } catch {
     return reply({ error: "network" }, 502);
   }

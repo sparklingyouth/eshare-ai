@@ -7,7 +7,7 @@ import { facilities as demoFacilities } from "../lib/demo";
 import { analyzeIntent, mergeIntent, queryLimit, queryText, type IntentPatch } from "../lib/conversation";
 import { feeQuote, isFree, mapPosition, publicTypes, type Facility, type FeeQuote } from "../lib/facility";
 import { mapMarkers } from "../lib/map-model";
-import { addressRegion, placeMessages, placeQuery, validCoordinates, type Place, type PlaceError, type PlaceResponse } from "../lib/places";
+import { addressRegion, originCategories, placeMessages, placeQuery, placeSearchKey, validCoordinates, type Place, type PlaceError, type PlaceResponse, type RegisteredOrigin } from "../lib/places";
 import { analyzeSearch, demoExamples, publicExamples, parseUseHours, recommend, referenceFacilities, unverifiedBudget, useHoursError, type Criteria, type Sort } from "../lib/search";
 const LeafletMapPanel = dynamic(() => import("./leaflet-map"), {
   ssr: false,
@@ -91,16 +91,48 @@ function FacilityDetails({ facility, today }: { facility: Facility; today: strin
   </div>;
 }
 
-export default function FacilitySearch({ publicFacilities, today }: {
-  publicFacilities: Facility[] | null; today: string;
+function OriginDirectory({ origins, onSelect }: { origins: RegisteredOrigin[]; onSelect: (place: RegisteredOrigin) => void }) {
+  const [filter, setFilter] = useState("");
+  const [expanded, setExpanded] = useState(false);
+  const key = placeSearchKey(filter);
+  const matched = key ? origins.filter(({ name, address, aliases }) =>
+    [name, address, ...aliases].some((text) => placeSearchKey(text).includes(key))) : origins;
+  return <div className="origin-directory">
+    <div className="origin-directory-controls">
+      <label htmlFor="origin-filter">목록에서 장소 찾기</label>
+      <input id="origin-filter" type="search" value={filter} onChange={(event) => setFilter(event.target.value)} />
+      {!key && <button type="button" className="source-switch" aria-expanded={expanded} aria-controls="origin-groups"
+        onClick={() => setExpanded(!expanded)}>{expanded ? "주요 장소만 보기" : `전체 목록 펼치기 (${origins.length}곳)`}</button>}
+    </div>
+    {!matched.length && <p role="status">목록에서 일치하는 장소를 찾지 못했습니다.</p>}
+    <div id="origin-groups">
+      {Object.entries(originCategories).map(([category, label]) => {
+        const group = matched.filter((place) => place.category === category);
+        if (!group.length) return null;
+        const visible = expanded || key ? group : group.slice(0, 3);
+        return <section key={category} aria-label={label}>
+          <h3>{label}</h3>
+          <ul className="place-options">
+            {visible.map((place) => <li key={place.id}><button type="button" onClick={() => onSelect(place)}>
+              <strong>{place.name}</strong><span>{place.address}</span>
+            </button></li>)}
+          </ul>
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
+export default function FacilitySearch({ publicFacilities, today, origins }: {
+  publicFacilities: Facility[] | null; today: string; origins: RegisteredOrigin[];
 }) {
   const [demo, setDemo] = useState(false);
   return <SearchScreen key={String(demo)} facilities={demo ? demoFacilities : publicFacilities ?? []}
-    demo={demo} available={demo || publicFacilities !== null} today={today} toggle={() => setDemo(!demo)} />;
+    demo={demo} available={demo || publicFacilities !== null} today={today} origins={origins} toggle={() => setDemo(!demo)} />;
 }
 
-function SearchScreen({ facilities, demo, available, today, toggle }: {
-  facilities: Facility[]; demo: boolean; available: boolean; today: string; toggle: () => void;
+function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
+  facilities: Facility[]; demo: boolean; available: boolean; today: string; origins: RegisteredOrigin[]; toggle: () => void;
 }) {
   const [input, setInput] = useState("");
   const [criteria, setCriteria] = useState<Criteria>();
@@ -117,6 +149,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   const [selection, setSelection] = useState(0);
   const [locationInput, setLocationInput] = useState("");
   const [lookup, setLookup] = useState<{ query: string; status: "loading" | "done"; result?: PlaceResponse; chosen?: Place }>();
+  const [showOrigins, setShowOrigins] = useState(false);
   const pendingLookup = useRef<AbortController>(null);
   useEffect(() => () => { pendingLookup.current?.abort(); }, []);
   const selectFacility = useCallback((id: number) => {
@@ -165,6 +198,17 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   if (activeIndex >= 24 && active) mapEntries.push({ entry: active, index: activeIndex });
   const suggestedExamples = demo ? demoExamples : publicExamples;
 
+  function clearOrigin() {
+    pendingLookup.current?.abort();
+    setLookup(undefined);
+    setLocationInput("");
+    setCriteria((current) => current && { ...current, origin: undefined, originCoordinates: undefined });
+    setIntent((current) => ({ ...current, origin: undefined, originCoordinates: undefined }));
+    setSort((current) => current === "distance" ? "recommended" : current);
+    setSelected(undefined);
+    setLimit(12);
+  }
+
   async function lookupOrigin(value: string, retry = false) {
     const query = placeQuery(value);
     if (!query) {
@@ -190,7 +234,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
       const result = await response.json() as PlaceResponse;
       if (controller.signal.aborted) return;
       const places = "places" in result ? result.places.filter((place) => validCoordinates(place.coordinates)) : undefined;
-      setLookup({ query, status: "done", result: places ? { places } : result, chosen: places?.length === 1 ? places[0] : undefined });
+      const chosen = places?.length === 1 && !places[0].matchedAgency ? places[0] : undefined;
+      setLookup({ query, status: "done", result: places ? { places } : result, chosen });
     } catch {
       if (!controller.signal.aborted) setLookup({ query, status: "done", result: { error: timeout.aborted ? "timeout" : "network" } });
     }
@@ -201,7 +246,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
       setQueryRegion(next.region ?? "");
       if ((!continuation && (next.region || example)) || (continuation && next.region !== intent.region)) setChosenRegion(undefined);
       if (next.origin) {
-        if (!continuation || next.origin !== criteria?.origin) void lookupOrigin(next.origin);
+        if (!continuation || next.origin !== (lookup?.query ?? criteria?.origin)) void lookupOrigin(next.origin);
       }
       else {
         pendingLookup.current?.abort();
@@ -253,6 +298,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     setError("");
     setLookup(undefined);
     setLocationInput("");
+    setShowOrigins(false);
     setChosenRegion(undefined);
     setQueryRegion("");
     setDuration("");
@@ -313,7 +359,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                 <button type="submit" className="primary"><Search size={18} aria-hidden="true" /> 시설 찾기</button>
               </div>
             </form>
-            <p id="origin-help" className="origin-help">{demo ? "가상 데모에서는 시설과 요금을 비교할 수 있습니다." : "출발지를 기준으로 검색하려면 ‘서울역에서’, ‘부산역에서’와 같이 입력해 주세요. 가까운 시설을 직선거리 기준으로 추천합니다."}</p>
+            <p id="origin-help" className="origin-help">{demo ? "가상 데모에서는 시설과 요금을 비교할 수 있습니다." : "출발지를 기준으로 검색하려면 서울역에서, 부산역에서와 같이 입력해 주세요. 지원 출발지 목록에서 검색 가능한 장소를 확인할 수 있습니다. 등록된 출발지 좌표에서 가까운 시설을 직선거리 기준으로 추천합니다."}</p>
             {error && <p className="error" id="search-error" role="alert">{error}</p>}
             <div className="examples">
               <span>예시 검색</span>
@@ -360,20 +406,33 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
           {!demo && <section className="conditions location-lookup" aria-labelledby="location-title">
             <h2 id="location-title"><MapPin size={18} aria-hidden="true" /> 기준 출발지</h2>
             <form onSubmit={(event) => { event.preventDefault(); void lookupOrigin(locationInput, true); }}>
-              <label htmlFor="location-input" className="sr-only">출발역 또는 지원 장소명</label>
-              <input id="location-input" placeholder="예: 대전역, 부산역" value={locationInput} maxLength={100}
+              <label htmlFor="location-input" className="sr-only">출발 장소명 또는 주소</label>
+              <input id="location-input" placeholder="예: 행정안전부, 부산시청, 서울역" value={locationInput} maxLength={100}
                 aria-describedby="location-status" onChange={(event) => setLocationInput(event.target.value)} />
               <button type="submit" className="source-switch" disabled={lookup?.status === "loading"}>출발지 찾기</button>
+              <button type="button" className="source-switch" aria-expanded={showOrigins} aria-controls="supported-origins"
+                onClick={() => setShowOrigins(!showOrigins)}>{showOrigins ? "지원 출발지 목록 닫기" : "지원 출발지 목록 보기"}</button>
+              {lookup && <button type="button" className="source-switch" onClick={clearOrigin}>출발지 초기화</button>}
             </form>
-            <p id="location-status" role="status">{lookup?.status === "loading" ? "공개 좌표 목록에서 찾는 중입니다." :
+            <p id="location-status" role="status">{lookup?.status === "loading" ? "등록 장소와 공개 시설에서 찾는 중입니다." :
               placeIssue ? placeMessages[placeIssue] : resolvedOrigin ? <>{resolvedOrigin.name} · {resolvedOrigin.address}{resolvedOrigin.source && <> · <a href={resolvedOrigin.source.url} target="_blank" rel="noopener noreferrer">{resolvedOrigin.source.label}</a></>}</> :
-              placeOptions?.length === 0 ? "현재 지원하는 장소에 없습니다. 대전역처럼 가까운 역 이름으로 다시 검색하거나 시설 목록을 계속 이용해 주세요." :
-              placeOptions?.length ? "검색된 장소 중 출발지를 선택해 주세요." :
-              "출발지가 설정되지 않았습니다. 직선거리로 비교하려면 여기에서 가까운 역을 찾아 주세요."}</p>
-            {lookup && placeOptions && placeOptions.length > 1 && <ul className="place-options" aria-label="검색된 출발지">
+              placeOptions?.length === 0 ? "현재 지원하지 않는 출발지입니다. 지원 출발지 목록에서 다른 장소를 선택하거나 지역명으로 검색해 주세요." :
+              placeOptions?.length ? "주소를 확인하고 출발지를 선택해 주세요. 검색 결과는 최대 20곳입니다." :
+              "장소명이나 공개 시설 주소를 검색하거나 지원 출발지 목록에서 선택해 주세요."}</p>
+            <div id="supported-origins" hidden={!showOrigins}>{showOrigins && <OriginDirectory origins={origins} onSelect={(place) => {
+              pendingLookup.current?.abort();
+              setLookup({ query: place.name, status: "done", chosen: place });
+              setLocationInput(place.name);
+              setSelected(undefined);
+              setLimit(12);
+              setShowOrigins(false);
+              document.getElementById("location-input")?.focus();
+            }} />}</div>
+            {lookup && placeOptions && (placeOptions.length > 1 || placeOptions[0]?.matchedAgency) && <ul className="place-options" aria-label="검색된 출발지">
               {placeOptions.map((place) => <li key={place.id}><button type="button"
                 aria-pressed={resolvedOrigin?.id === place.id} onClick={() => { setLookup({ ...lookup, chosen: place }); setSelected(undefined); setLimit(12); }}>
                 <strong>{place.name}</strong><span>{place.address}</span>
+                {place.matchedAgency && <span>{place.matchedAgency} 관리 개방시설</span>}
               </button></li>)}
             </ul>}
           </section>}
