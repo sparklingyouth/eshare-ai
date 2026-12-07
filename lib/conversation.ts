@@ -1,4 +1,4 @@
-import { modes, publicTypes, type FacilityType } from "./facility";
+import { publicTypes, type FacilityType } from "./facility";
 import { parseQuery, type Criteria } from "./search";
 
 export const queryLimit = 1000;
@@ -36,10 +36,8 @@ export function analyzeIntent(query: string, options: { demo?: boolean; regions?
   if (!queryText(query)) return { error: "검색 문장을 1,000자 이하로 입력해 주세요." };
   const parsed = parseQuery(query, { demo, regions, partial: true });
   if ("error" in parsed) return parsed;
-  const { mode, cheapest, ...parsedFields } = parsed.criteria;
+  const { cheapest, ...parsedFields } = parsed.criteria;
   const explicit = Object.fromEntries(Object.entries(parsedFields).filter(([, value]) => value !== undefined)) as IntentPatch;
-  const explicitMode = modes.some((item) => query.includes(item)) || query.includes("걸어서");
-  if (explicitMode) explicit.mode = mode;
   if (cheapest) explicit.cheapest = true;
   const types = publicTypes.filter((type) => query.includes(type));
   types.sort((left, right) => query.indexOf(left) - query.indexOf(right));
@@ -88,7 +86,6 @@ export function analyzeIntent(query: string, options: { demo?: boolean; regions?
     ...(explicit.freePreference === "only" ? ["무료 시설만"] : []),
     ...(explicit.totalBudget !== undefined ? [`총예산 ${explicit.totalBudget}원 이하`] : []),
     ...(explicit.maxHourlyFee !== undefined ? [`1시간 이용요금 ${explicit.maxHourlyFee}원 이하`] : []),
-    ...(explicit.maxMinutes !== undefined ? [`이동시간 ${explicit.maxMinutes}분 이내`] : []),
     ...(explicit.maxDistance !== undefined ? [`직선거리 ${explicit.maxDistance}km 이내`] : []),
     ...(explicit.people !== undefined ? [`수용인원 ${explicit.people}명 이상`] : []),
     ...amenities,

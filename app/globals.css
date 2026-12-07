@@ -17,6 +17,7 @@ button, select { cursor: pointer; }
 h1 { margin: 13px 0 15px; font-size: clamp(2.35rem, 5.5vw, 4rem); font-weight: 900; line-height: 1.14; letter-spacing: -.065em; }
 h1 strong { color: #164ab1; }
 .hero p { color: var(--muted); line-height: 1.65; }
+.hero .origin-help { margin: 8px auto 0; max-width: 720px; font-size: .875rem; }
 .search-box { margin: 24px auto 0; max-width: 720px; text-align: left; padding: 11px; border: 1px solid #c4d8f2; border-radius: 17px; background: white; box-shadow: 0 12px 32px #193a6c14; }
 .search-box textarea { width: 100%; display: block; padding: 10px; min-height: 67px; resize: vertical; border-radius: 8px; line-height: 1.5; }
 .search-box textarea::placeholder { color: #5a6d86; }

@@ -4,22 +4,21 @@ import { POST } from "../app/api/places/route";
 import { mapMarkers, osmCopyright, osmTiles } from "../lib/map-model";
 import { stationProvider } from "../lib/place-provider";
 import { extractOrigin, validCoordinates } from "../lib/places";
-import { examples, parseQuery, recommend, unverifiedTravel } from "../lib/search";
+import { publicExamples, parseQuery, recommend } from "../lib/search";
 import type { Facility } from "../lib/facility";
 
 test("자연어에서 전국 출발지와 기존 시설 조건을 함께 읽는다", () => {
   const cases = [
-    [examples[0].query, "서울역", "회의실", 20, 20],
-    ["대전역에서 30인 강의실 검색", "대전역", "강의실", 30, undefined],
-    ["대전역에서 대중교통으로 20분 이내인 20인 회의실을 찾아줘.", "대전역", "회의실", 20, 20],
-    ["부산역에서 50인 회의실을 찾아줘.", "부산역", "회의실", 50, undefined],
-    ["정부세종청사 주변 강당 검색", "정부세종청사", "강당", undefined, undefined],
-    ["인천시청 주변 무료 회의실 검색", "인천시청", "회의실", undefined, undefined],
+    [publicExamples[0].query, "서울역", "회의실", 20],
+    ["대전역에서 30인 강의실 검색", "대전역", "강의실", 30],
+    ["부산역에서 50인 회의실을 찾아줘.", "부산역", "회의실", 50],
+    ["정부세종청사 주변 강당 검색", "정부세종청사", "강당", undefined],
+    ["인천시청 주변 무료 회의실 검색", "인천시청", "회의실", undefined],
   ] as const;
-  for (const [query, origin, type, people, maxMinutes] of cases) {
+  for (const [query, origin, type, people] of cases) {
     const parsed = parseQuery(query);
     assert.ok("criteria" in parsed, query);
-    assert.deepEqual([parsed.criteria.origin, parsed.criteria.type, parsed.criteria.people, parsed.criteria.maxMinutes], [origin, type, people, maxMinutes]);
+    assert.deepEqual([parsed.criteria.origin, parsed.criteria.type, parsed.criteria.people], [origin, type, people]);
     if (origin === "인천시청") assert.equal(parsed.criteria.freePreference, "only");
   }
   assert.equal(extractOrigin("제주국제공항 근처 전시실 검색"), "제주국제공항");
@@ -66,16 +65,18 @@ test("좌표 없는 시설의 목록 순위를 유지하고 유효한 좌표만 
   assert.equal(osmCopyright, "https://www.openstreetmap.org/copyright");
 });
 
-test("공개 좌표로 직선거리를 비교하고 이동시간 조건을 그대로 유지한다", async () => {
+test("공개 좌표로 직선거리순과 무료 우선 추천을 각각 검증한다", async () => {
   const [origin] = await stationProvider.search("대전역");
   const facility: Facility = {
     id: 1, name: "시설", area: "대전", type: "회의실", capacity: 30, fee: 0, amenities: [],
     coordinates: { latitude: 36.33, longitude: 127.43 },
   };
-  const criteria = { origin: origin.name, originCoordinates: origin.coordinates, mode: "대중교통", maxMinutes: 20 } as const;
-  assert.deepEqual(recommend([facility], criteria, false, "time"), []);
-  const candidates = unverifiedTravel([facility], criteria, false, "time");
-  assert.equal(candidates[0].minutes, undefined);
-  assert.ok(candidates[0].distance !== undefined && candidates[0].distance < 1);
-  assert.equal(criteria.maxMinutes, 20);
+  const farther = { ...facility, id: 2, coordinates: { latitude: 36.36, longitude: 127.43 } };
+  const paid = { ...facility, fee: 5000 };
+  const criteria = { origin: origin.name, originCoordinates: origin.coordinates, freePreference: "prefer" } as const;
+  assert.deepEqual(recommend([paid, farther], criteria, false, "recommended").map(({ facility }) => facility.id), [2, 1]);
+  const ranked = recommend([paid, farther], criteria, false, "distance");
+  assert.deepEqual(ranked.map(({ facility }) => facility.id), [1, 2]);
+  assert.ok(ranked[0].distance !== undefined && ranked[0].distance < 1);
+  assert.equal(recommend([facility], {}, false, "recommended")[0].distance, undefined);
 });

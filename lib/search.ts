@@ -1,12 +1,9 @@
-import { estimateFee, isFree, modes, origins, types, type Facility, type FacilityType, type Mode } from "./facility";
+import { estimateFee, isFree, origins, types, type Facility, type FacilityType } from "./facility";
 import { extractOrigin, straightDistance, type Coordinates } from "./places";
-import { travelMinutes } from "./travel";
 
 export type Criteria = {
   origin?: string;
   originCoordinates?: Coordinates;
-  mode: Mode;
-  maxMinutes?: number;
   maxDistance?: number;
   type?: FacilityType;
   people?: number;
@@ -23,13 +20,21 @@ export type Criteria = {
   unverifiedRequirements?: string[];
 };
 
-export type Sort = "time" | "fee" | "capacity";
+export type Sort = "recommended" | "distance" | "fee" | "capacity";
 
-export const examples = [
-  { label: "서울역 · 20명 · 4시간 회의실", query: "서울역에서 대중교통으로 20분 이내인 회의실을 찾아줘. 참석 인원은 20명이고, 회의는 4시간 진행할 예정이야. 무료인 곳 위주로 추천해 줘." },
-  { label: "용산역 · 무료 체육시설", query: "용산역에서 도보 15분 이내인 무료 체육시설을 찾아줘." },
-  { label: "시청역 · 30명 강의실", query: "시청역에서 도보 10분 이내인 30명 강의실을 찾아줘." },
+export const publicExamples = [
+  { label: "서울역 출발 · 20명 · 4시간 회의실", query: "서울역에서 가까운 회의실을 찾아줘. 참석 인원은 20명이고, 4시간 이용할 예정이야. 무료인 곳 위주로 추천해 줘." },
+  { label: "대전역 출발 · 30명 강의실", query: "대전역에서 가까운 강의실을 찾아줘. 참석 인원은 30명이야." },
+  { label: "부산역 출발 · 무료 다목적실", query: "부산역에서 가까운 무료 다목적실을 찾아줘." },
 ];
+
+export const demoExamples = [
+  publicExamples[0],
+  { label: "용산역 · 무료 체육시설", query: "용산역에서 무료 체육시설을 찾아줘." },
+  { label: "시청역 · 30명 강의실", query: "시청역에서 30명 강의실을 찾아줘." },
+];
+
+export const unsupportedTravel = "이동수단과 이동시간 조건은 지원하지 않습니다. 이 검색은 적용되지 않았습니다. 해당 조건을 빼고 다시 검색하면 출발지 기준 직선거리로 비교할 수 있습니다.";
 
 export const useHoursError = "희망 이용시간을 0보다 큰 숫자로 입력해 주세요. 예: 4시간, 1.5시간";
 const budgetError = "예산을 0원 이상의 금액으로 입력해 주세요. 예: 시간당 5,000원, 총 5만 원";
@@ -58,6 +63,12 @@ function readBudget(query: string, prefix: RegExp) {
 export function parseQuery(input: string, { demo = false, regions = [], partial = false }: { demo?: boolean; regions?: string[]; partial?: boolean } = {}): { criteria: Criteria } | { error: string } {
   const query = input.trim();
   if (!query) return { error: "찾으려는 시설의 조건을 한 문장으로 입력해 주세요." };
+  const withoutClock = query.replace(/\d+\s*시\s*\d+\s*분/gu, "");
+  if (/대중교통|도보|걸어서|자동차로|이동\s*(?:시간|수단)|소요\s*시간/u.test(query) ||
+    /\d+(?:[.,]\d+)?\s*(?:시간(?:\s*\d+\s*분)?|분)\s*(?:이내인|이하인|거리|걸리는)/u.test(withoutClock) ||
+    /\d+(?:[.,]\d+)?\s*분\s*(?:이내|이하|미만|안에|내(?:로|인|\s|$))/u.test(withoutClock)) {
+    return { error: unsupportedTravel };
+  }
   const place = extractOrigin(query);
   const region = regions.some((label) => label === place || label.replace(/(?:통합특별시|특별시|광역시|특별자치[시도]|도)$/u, "") === place);
   const origin = region ? undefined : place;
@@ -65,7 +76,6 @@ export function parseQuery(input: string, { demo = false, regions = [], partial 
     return { error: "가상 데모에서는 서울역, 용산역, 시청역을 이용할 수 있습니다." };
   }
   const type = types.find((value) => query.includes(value));
-  const mode = modes.find((value) => query.includes(value)) ?? (query.includes("걸어서") ? "도보" : "대중교통");
   const duration = query.match(/([+-]?[\d,.]+)\s*시간(?!\s*당)(?:\s*(\d+)\s*분)?/u);
   const hours = duration ? parseUseHours(duration[1]) : undefined;
   const extraMinutes = Number(duration?.[2] ?? 0);
@@ -73,17 +83,10 @@ export function parseQuery(input: string, { demo = false, regions = [], partial 
     return { error: useHoursError };
   }
   const useHours = hours === undefined ? undefined : hours + extraMinutes / 60;
-  const travelQuery = (duration ? query.replace(duration[0], "") : query)
-    .replace(/\d+\s*시\s*\d+\s*분/gu, "");
-  const minutesMatch = travelQuery.match(/([+-]?[\d,.]+)\s*분(?![가-힣]*(?:이 참석|이 이용))/u);
   const peopleMatch = query.match(/([+-]?[\d,.]+)\s*(?:명|인)(?![가-힣]*용원)/u);
-  const maxMinutes = minutesMatch ? Number(minutesMatch[1].replaceAll(",", "")) : undefined;
   const people = peopleMatch ? Number(peopleMatch[1].replaceAll(",", "")) : undefined;
-  if ([maxMinutes, people].some((value) => value !== undefined && (!Number.isSafeInteger(value) || value <= 0))) {
-    return { error: "이동시간과 인원은 1 이상의 정수로 입력해 주세요." };
-  }
-  if (maxMinutes !== undefined && !origin && !partial) {
-    return { error: "이동시간 조건과 함께 출발 장소를 입력해 주세요. 예: 대전역에서 20분 이내" };
+  if (people !== undefined && (!Number.isSafeInteger(people) || people <= 0)) {
+    return { error: "인원은 1 이상의 정수로 입력해 주세요." };
   }
   if (!type && !partial) return { error: "시설 유형을 알려 주세요. 회의실, 강의실, 강당, 다목적실, 전시실을 검색할 수 있어요." };
   const maxHourlyFee = readBudget(query, hourlyPrefix);
@@ -93,13 +96,12 @@ export function parseQuery(input: string, { demo = false, regions = [], partial 
   const onlyFree = /무료\s*(?:(?:인\s*)?(?:곳|시설)\s*)?만/u.test(query);
   const freePreference = onlyFree || (!preferFree && query.includes("무료")) ? "only" : preferFree ? "prefer" : undefined;
   const cheapest = /최대한\s*저렴|가장\s*저렴|최저가/u.test(query);
-  return { criteria: { origin, mode, type, maxMinutes, people, useHours, maxHourlyFee, totalBudget, freePreference, cheapest } };
+  return { criteria: { origin, type, people, useHours, maxHourlyFee, totalBudget, freePreference, cheapest } };
 }
 
 function quote(facility: Facility, criteria: Criteria) {
   return {
     facility,
-    minutes: travelMinutes(facility, criteria.origin, criteria.mode),
     distance: straightDistance(criteria.originCoordinates, facility.coordinates),
     hourlyFee: estimateFee(facility, 1),
     totalFee: criteria.useHours === undefined ? undefined : estimateFee(facility, criteria.useHours),
@@ -107,19 +109,18 @@ function quote(facility: Facility, criteria: Criteria) {
 }
 
 type Quote = ReturnType<typeof quote>;
-type Limit = "maxMinutes" | "maxHourlyFee" | "totalBudget";
+type Limit = "maxHourlyFee" | "totalBudget";
 type CheckKey = Limit | "type" | "people" | "useHours" | "free" | "maxDistance" | "amenities" | "schedule" | "required";
 type Failure = { detail: string; gap: number; required?: number };
 type Check = { key: CheckKey; label: string; check: (entry: Quote) => Failure | undefined };
 
 const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
 const upperLimits = {
-  maxMinutes: { label: "이동시간", actual: (entry: Quote) => entry.minutes, format: (value: number) => `${value}분`, unknown: "이동시간 확인 필요" },
   maxHourlyFee: { label: "1시간 이용요금 상한", actual: (entry: Quote) => entry.hourlyFee, format: won, unknown: "1시간 이용요금 확인 필요" },
   totalBudget: { label: "총 이용예산", actual: (entry: Quote) => entry.totalFee, format: won, unknown: "총 예상 이용요금 확인 필요" },
 } satisfies Record<Limit, { label: string; actual: (entry: Quote) => number | undefined; format: (value: number) => string; unknown: string }>;
 
-const limitKeys: Limit[] = ["maxMinutes", "maxHourlyFee", "totalBudget"];
+const limitKeys: Limit[] = ["maxHourlyFee", "totalBudget"];
 const amenityText = (value: string) => value.toLowerCase().replace(/[^가-힣a-z0-9]/gu, "").replace(/빔프로젝터/gu, "프로젝터");
 const hasAmenity = (facility: Facility, item: string) => facility.amenities.some((value) => amenityText(value).includes(amenityText(item)));
 
@@ -210,7 +211,7 @@ export function analyzeSearch(facilities: readonly Facility[], criteria: Criteri
   const alternatives = sameType.filter(({ failures }) => failures.length > 0)
     .map((entry) => ({ ...entry, gap: entry.failures.reduce((sum, failure) => sum + failure.gap, 0) }))
     .sort((a, b) => a.failures.length - b.failures.length || a.gap - b.gap ||
-      (a.minutes ?? a.distance ?? Infinity) - (b.minutes ?? b.distance ?? Infinity) || a.facility.id - b.facility.id);
+      (a.distance ?? Infinity) - (b.distance ?? Infinity) || a.facility.id - b.facility.id);
   const relaxations = limitKeys.flatMap<{
     key: Limit; label: string; current: string; next?: number; nextLabel?: string; count: number;
   }>((key) => {
@@ -234,20 +235,19 @@ export function recommend(
   freeOnly: boolean,
   sort: Sort,
 ) {
-  const onlyFree = freeOnly || criteria.freePreference === "only";
   const checks = checksFor(criteria, freeOnly);
   return facilities
     .map((facility) => quote(facility, criteria))
     .filter((entry) => checks.every(({ check }) => !check(entry)))
     .sort((a, b) => {
-      const byTime = (a.minutes ?? a.distance ?? Infinity) - (b.minutes ?? b.distance ?? Infinity) || 0;
+      const byDistance = (a.distance ?? Infinity) - (b.distance ?? Infinity) || 0;
+      if (sort === "distance") return byDistance;
       const aFree = isFree(a.facility);
       const bFree = isFree(b.facility);
-      if (aFree && bFree && (onlyFree || criteria.freePreference === "prefer" || sort === "fee")) return byTime;
       if (criteria.freePreference === "prefer" && aFree !== bFree) {
         return aFree ? -1 : 1;
       }
-      if (sort === "time" && criteria.preferredAmenities?.length) {
+      if (sort === "recommended" && criteria.preferredAmenities?.length) {
         const items = criteria.preferredAmenities;
         const preferred = items.filter((item) => hasAmenity(b.facility, item)).length -
           items.filter((item) => hasAmenity(a.facility, item)).length;
@@ -256,27 +256,19 @@ export function recommend(
       if (sort === "fee") {
         const aFee = (criteria.useHours === undefined ? a.hourlyFee : a.totalFee) ?? Infinity;
         const bFee = (criteria.useHours === undefined ? b.hourlyFee : b.totalFee) ?? Infinity;
-        return aFee === bFee ? byTime : aFee - bFee;
+        return aFee === bFee ? byDistance : aFee - bFee;
       }
-      if (sort === "capacity") return (b.facility.capacity ?? 0) - (a.facility.capacity ?? 0) || byTime;
-      return byTime;
+      if (sort === "capacity") return (b.facility.capacity ?? 0) - (a.facility.capacity ?? 0) || byDistance;
+      return byDistance;
     });
-}
-
-export function unverifiedTravel(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean, sort: Sort) {
-  if (criteria.maxMinutes === undefined) return [];
-  return recommend(facilities, { ...criteria, maxMinutes: undefined }, freeOnly, sort)
-    .filter(({ minutes }) => minutes === undefined);
 }
 
 export function referenceFacilities(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean, sort: Sort) {
   const { date, startTime, timeWindow, unverifiedRequirements } = criteria;
   if (!date && !startTime && !timeWindow && !unverifiedRequirements?.length) {
-    return unverifiedTravel(facilities, criteria, freeOnly, sort);
+    return [];
   }
-  const withoutSchedule = { ...criteria, date: undefined, startTime: undefined, timeWindow: undefined, unverifiedRequirements: undefined };
-  return recommend(facilities, { ...withoutSchedule, maxMinutes: undefined }, freeOnly, sort).filter(({ minutes }) =>
-    criteria.maxMinutes === undefined || minutes === undefined || minutes <= criteria.maxMinutes);
+  return recommend(facilities, { ...criteria, date: undefined, startTime: undefined, timeWindow: undefined, unverifiedRequirements: undefined }, freeOnly, sort);
 }
 
 export function unverifiedBudget(facilities: readonly Facility[], criteria: Criteria, freeOnly: boolean) {
@@ -285,15 +277,13 @@ export function unverifiedBudget(facilities: readonly Facility[], criteria: Crit
   return facilities.flatMap((facility) => {
     const entry = quote(facility, criteria);
     const budgetChecks: string[] = [];
-    let travelUnverified = false;
     for (const { key, check } of checks) {
       const failure = check(entry);
       if (!failure) continue;
       if (failure.required !== undefined) return [];
       if (key === "totalBudget" || key === "maxHourlyFee") budgetChecks.push(failure.detail);
-      else if (key === "maxMinutes") travelUnverified = true;
       else return [];
     }
-    return budgetChecks.length ? [{ ...entry, budgetChecks, travelUnverified }] : [];
+    return budgetChecks.length ? [{ ...entry, budgetChecks }] : [];
   });
 }

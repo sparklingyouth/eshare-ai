@@ -1,11 +1,8 @@
 import type { Coordinates } from "./places";
 
 export const origins = ["서울역", "용산역", "시청역"] as const;
-export const modes = ["대중교통", "도보", "자동차"] as const;
 export const publicTypes = ["회의실", "강의실", "강당", "다목적실", "전시실"] as const;
 export const types = [...publicTypes, "체육시설"] as const;
-export type Origin = typeof origins[number];
-export type Mode = typeof modes[number];
 export type FacilityType = typeof types[number];
 
 export type Tariff =
@@ -23,7 +20,6 @@ export type Facility = {
   maxUseHours?: number;
   amenities: string[];
   position?: [number, number];
-  travel?: Record<Origin, Record<Mode, number>>;
   coordinates?: Coordinates;
   publicDetails?: {
     weekday?: string;

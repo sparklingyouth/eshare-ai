@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { estimateFee, feeQuote, isFree, publicTypes, type Facility } from "../lib/facility";
 import { coordinates, normalizeCsv, parseCsv, parseTariff, readCsv, safeWebsite } from "../lib/public-csv";
-import { analyzeSearch, parseQuery, recommend, unverifiedBudget, unverifiedTravel, type Criteria } from "../lib/search";
+import { analyzeSearch, parseQuery, recommend, unverifiedBudget, type Criteria } from "../lib/search";
 
 const paid: Facility = {
   id: 1, name: "테스트 시설", type: "회의실", area: "서울특별시", capacity: 50,
@@ -47,17 +47,16 @@ test("초과요금이 일부만 비었거나 불명확하고 누락 여부를 �
 test("참고 추정액이 예산보다 높거나 낮아도 예산 충족과 조건 완화에 합산하지 않는다", () => {
   const basic = { ...paid, tariff: parseTariff("Y", "1", "30000", "", "") };
   for (const totalBudget of [59999, 60000, 60001]) {
-    const criteria: Criteria = { type: "회의실", mode: "대중교통", useHours: 2, totalBudget };
+    const criteria: Criteria = { type: "회의실", useHours: 2, totalBudget };
     assert.deepEqual(recommend([basic], criteria, false, "fee"), []);
     assert.equal(unverifiedBudget([basic], criteria, false)[0].facility.id, basic.id);
     assert.equal(analyzeSearch([basic], criteria, false).relaxations[0].count, 0);
     assert.deepEqual(unverifiedBudget([basic], { ...criteria, maxHourlyFee: 29999 }, false), []);
     assert.deepEqual(unverifiedBudget([basic], { ...criteria, people: 51 }, false), []);
     assert.deepEqual(unverifiedBudget([basic], criteria, true), []);
-    assert.equal(unverifiedBudget([basic], { ...criteria, origin: "서울역", maxMinutes: 20 }, false)[0].travelUnverified, true);
   }
   const longBase = { ...paid, tariff: parseTariff("Y", "30분", "15000", "", "") };
-  assert.equal(unverifiedBudget([longBase], { mode: "대중교통", useHours: 0.5, maxHourlyFee: 35000 }, false)[0].budgetChecks[0], "1시간 이용요금 확인 필요");
+  assert.equal(unverifiedBudget([longBase], { useHours: 0.5, maxHourlyFee: 35000 }, false)[0].budgetChecks[0], "1시간 이용요금 확인 필요");
 });
 
 test("무료 표시가 명확한 경우만 무료로 분류하고 예산과 인원을 검증한다", () => {
@@ -67,23 +66,15 @@ test("무료 표시가 명확한 경우만 무료로 분류하고 예산과 인�
   assert.equal(isFree(free), true);
   assert.equal(isFree(unknown), false);
   assert.deepEqual(parseTariff("N", "", "1000", "", ""), { kind: "unknown" });
-  const criteria: Criteria = { type: "회의실", mode: "대중교통", useHours: 3, people: 40 };
+  const criteria: Criteria = { type: "회의실", useHours: 3, people: 40 };
   const candidates = [paid, free, unknown, noCapacity];
   assert.deepEqual(recommend(candidates, { ...criteria, totalBudget: 50000 }, false, "fee").map(({ facility }) => facility.id), [2, 1]);
   assert.deepEqual(recommend(candidates, { ...criteria, totalBudget: 49999 }, false, "fee").map(({ facility }) => facility.id), [2]);
   assert.deepEqual(recommend(candidates, { ...criteria, maxHourlyFee: 39999 }, false, "fee").map(({ facility }) => facility.id), [2]);
-  assert.deepEqual(recommend(candidates, criteria, true, "time").map(({ facility }) => facility.id), [2]);
+  assert.deepEqual(recommend(candidates, criteria, true, "recommended").map(({ facility }) => facility.id), [2]);
 });
 
-test("직선거리를 이동시간으로 쓰지 않고 이동시간 미검증 후보만 따로 반환한다", () => {
-  const criteria: Criteria = { origin: "서울역", originCoordinates: { latitude: 37.55, longitude: 126.97 }, mode: "대중교통", maxMinutes: 20, people: 30 };
-  const candidates = [paid, { ...paid, id: 2, capacity: null }, { ...paid, id: 3, capacity: 20 }];
-  assert.deepEqual(recommend(candidates, criteria, false, "time"), []);
-  const pending = unverifiedTravel(candidates, criteria, false, "time");
-  assert.deepEqual(pending.map(({ facility }) => facility.id), [1]);
-  assert.equal(pending[0].minutes, undefined);
-  assert.ok(pending[0].distance !== undefined && pending[0].distance < 2);
-  assert.equal(analyzeSearch(candidates, criteria, false).relaxations[0].next, undefined);
+test("실제 데이터의 다섯 시설 유형을 검색할 수 있다", () => {
   for (const type of publicTypes) {
     const result = parseQuery(type + "을 찾아줘");
     assert.ok("criteria" in result);

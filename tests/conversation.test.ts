@@ -25,9 +25,9 @@ test("목적별 시설 유형을 추론하고 직접 입력한 복수 유형을 
 });
 
 test("복합 조건을 추출하고 필수·선호 및 검증되지 않은 예약을 구분한다", () => {
-  const item = patch("서울역에서 대중교통으로 20분 이내 회의실. 직선거리 1.5km 이내, 20명, 4시간, 내일 오후 2시 시작, 시간당 2만 원 이하, 총 5만 원 이하, 마이크 필요, 무료인 곳 위주로, 최대한 저렴한 곳");
+  const item = patch("서울역에서 회의실. 직선거리 1.5km 이내, 20명, 4시간, 내일 오후 2시 시작, 시간당 2만 원 이하, 총 5만 원 이하, 마이크 필요, 무료인 곳 위주로, 최대한 저렴한 곳");
   for (const [key, value] of Object.entries({
-    origin: "서울역", mode: "대중교통", maxMinutes: 20, maxDistance: 1.5, people: 20, useHours: 4,
+    origin: "서울역", maxDistance: 1.5, people: 20, useHours: 4,
     date: "내일", startTime: "오후 2시", maxHourlyFee: 20000, totalBudget: 50000, freePreference: "prefer", cheapest: true,
   })) assert.deepEqual(item[key as keyof IntentPatch], value, key);
   assert.deepEqual(item.amenities, ["마이크"]);
@@ -35,13 +35,13 @@ test("복합 조건을 추출하고 필수·선호 및 검증되지 않은 예�
   assert.ok(item.required?.includes("총예산 50000원 이하"));
   assert.equal(patch("서울특별시에서 강의실을 찾아줘", ["서울특별시"]).region, "서울특별시");
   assert.equal(patch("서울역과 가까우면 좋겠어").origin, "서울역");
-  assert.deepEqual(patch("서울역에서 자동차로 5km 이내인 회의실").unverifiedRequirements, ["5km 이내"]);
+  assert.deepEqual(patch("서울역에서 5km 이내인 회의실").unverifiedRequirements, ["5km 이내"]);
   const fixture: Facility = { id: 1, type: "회의실", name: "시험용 시설", area: "서울", capacity: 50, fee: 0,
     amenities: ["마이크"], coordinates: { latitude: 37.55, longitude: 126.97 } };
-  const criteria = { ...item, originCoordinates: fixture.coordinates, mode: "대중교통" } as const;
-  assert.deepEqual(recommend([fixture], criteria, false, "time"), []);
-  assert.equal(referenceFacilities([fixture], criteria, false, "time")[0].minutes, undefined);
-  assert.deepEqual(recommend([fixture], { mode: "대중교통", amenities: ["프로젝터"] }, false, "time"), []);
+  const criteria = { ...item, originCoordinates: fixture.coordinates } as const;
+  assert.deepEqual(recommend([fixture], criteria, false, "recommended"), []);
+  assert.equal(referenceFacilities([fixture], criteria, false, "recommended")[0].distance, 0);
+  assert.deepEqual(recommend([fixture], { amenities: ["프로젝터"] }, false, "recommended"), []);
 });
 
 test("추가 질문은 기존 조건을 보존하고 순서대로 명시한 값만 바꾼다", () => {

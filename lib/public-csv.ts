@@ -86,6 +86,9 @@ export function safeWebsite(value: string): string | undefined {
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) return;
     if (!/^(?:[a-z\d](?:[a-z\d-]*[a-z\d])?\.)+[a-z][a-z\d-]+$/iu.test(url.hostname)) return;
     if (/\.(?:localhost|local|internal|test|invalid)$/iu.test(url.hostname)) return;
+    // Keep the public page path without query values, which can include contact details or tokens.
+    url.search = "";
+    url.hash = "";
     return url.href;
   } catch {
     return undefined;

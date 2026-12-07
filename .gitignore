@@ -16,5 +16,4 @@ node_modules/
 next-env.d.ts
 *.log
 /data/*.csv
-/data/public-facilities.json
 /data/public-facilities.json.tmp

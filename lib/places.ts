@@ -17,7 +17,7 @@ export function placeQuery(value: string) {
 
 export function extractOrigin(text: string) {
   const clause = text.split(/[!?。]|[.](?=\s|$)/u)[0].trim();
-  const match = /^(?:(?:출발지|기준\s*위치)\s*[:：]\s*)?(.+?)(?:에서부터|에서|으로부터|(?:\s*기준으로|\s*근처|\s*주변|\s*인근))(?=\s|은|는|의|에|,|$)/u.exec(clause);
+  const match = /^(?:(?:출발지|기준\s*위치)\s*[:：]\s*)?(.+?)(?:에서부터|에서|으로부터|\s*기준(?:으로)?|\s*출발(?:해서)?|\s*근처|\s*주변|\s*인근)(?=\s|은|는|의|에|,|$)/u.exec(clause);
   if (match) {
     const name = match[1].trim().replace(/^(?:저는|제가)\s+/u, "");
     if (/^(?:(?:그|이|저)\s*중|(?:이전\s*)?(?:검색\s*)?(?:결과|목록|후보))$/u.test(name)) return undefined;
@@ -27,6 +27,10 @@ export function extractOrigin(text: string) {
   if (near) return placeQuery(near[1].trim());
   const station = /^([\p{L}\d ]+?역)(?=\s|,|$)/u.exec(clause);
   return station ? placeQuery(station[1]) : undefined;
+}
+
+export function addressRegion(address: string) {
+  return address.split(" ")[0].replace(/^서울특별서$/u, "서울특별시");
 }
 
 export function validCoordinates(value?: Coordinates | null): value is Coordinates {

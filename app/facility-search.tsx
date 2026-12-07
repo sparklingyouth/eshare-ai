@@ -2,28 +2,22 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import dynamic from "next/dynamic";
-import { ArrowDownUp, Building2, Clock3, Info, MapPin, Search, Sparkles, Users, Wallet } from "lucide-react";
+import { ArrowDownUp, Building2, Info, MapPin, Search, Sparkles, Users, Wallet } from "lucide-react";
 import { facilities as demoFacilities } from "../lib/demo";
 import { analyzeIntent, mergeIntent, queryLimit, queryText, type IntentPatch } from "../lib/conversation";
 import { feeQuote, isFree, mapPosition, publicTypes, type Facility, type FeeQuote } from "../lib/facility";
 import { mapMarkers } from "../lib/map-model";
-import { placeMessages, placeQuery, validCoordinates, type Place, type PlaceError, type PlaceResponse } from "../lib/places";
-import { analyzeSearch, examples, parseUseHours, recommend, referenceFacilities, unverifiedBudget, useHoursError, type Criteria, type Sort } from "../lib/search";
+import { addressRegion, placeMessages, placeQuery, validCoordinates, type Place, type PlaceError, type PlaceResponse } from "../lib/places";
+import { analyzeSearch, demoExamples, publicExamples, parseUseHours, recommend, referenceFacilities, unverifiedBudget, useHoursError, type Criteria, type Sort } from "../lib/search";
 const LeafletMapPanel = dynamic(() => import("./leaflet-map"), {
   ssr: false,
   loading: () => <div className="map leaflet-status" role="status">지도를 불러오는 중입니다.</div>,
 });
 
-const initialCriteria: Criteria = { origin: "서울역", mode: "대중교통" };
 const formatWon = (fee: number) => `${fee.toLocaleString("ko-KR")}원`;
 
-const publicExamples = [
-  examples[0],
-  { label: "경기도 · 4시간 강당", query: "경기도에서 100명이 이용할 4시간 강당을 총 10만 원 이하로 찾아줘." },
-  { label: "부산 · 무료 다목적실", query: "부산에서 무료 다목적실을 찾아줘." },
-];
 const source = "https://www.data.go.kr/data/15013117/standard.do";
-const regionOf = (facility: Facility) => facility.area.split(" ")[0];
+const regionOf = (facility: Facility) => addressRegion(facility.area);
 const formatMinutes = (minutes: number) => minutes % 60 ? `${minutes}분` : `${minutes / 60}시간`;
 
 function feeLabel(facility: Facility, hourlyFee: number | undefined) {
@@ -115,7 +109,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   const [turns, setTurns] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [free, setFree] = useState(false);
-  const [sort, setSort] = useState<Sort>("time");
+  const [sort, setSort] = useState<Sort>("recommended");
   const [duration, setDuration] = useState("");
   const [appliedChange, setAppliedChange] = useState("");
   const resultsHeading = useRef<HTMLHeadingElement>(null);
@@ -139,15 +133,14 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   const invalidDuration = duration.trim() !== "" && useHours === undefined;
   const resolvedOrigin = demo ? undefined : lookup?.chosen;
   const activeCriteria = useMemo<Criteria>(() => ({
-    ...(criteria ?? (demo ? initialCriteria : { mode: "대중교통" })),
+    ...criteria,
     ...(!demo && lookup ? { origin: resolvedOrigin?.name ?? lookup.query, originCoordinates: resolvedOrigin?.coordinates } : {}),
     useHours,
   }), [criteria, demo, useHours, lookup, resolvedOrigin]);
   const missingBudgetDuration = activeCriteria.totalBudget !== undefined && useHours === undefined;
   const onlyFree = criteria?.freePreference === "only";
   const matches = useMemo(() => invalidDuration ? [] : recommend(scope, activeCriteria, free, sort), [scope, activeCriteria, free, sort, invalidDuration]);
-  const travelPending = useMemo(() => !demo && !invalidDuration ? referenceFacilities(scope, activeCriteria, free, sort) : [], [scope, activeCriteria, free, sort, demo, invalidDuration]);
-  const needsScheduleCheck = Boolean(criteria?.date || criteria?.startTime || criteria?.timeWindow || criteria?.unverifiedRequirements?.length);
+  const referencePending = useMemo(() => !demo && !invalidDuration ? referenceFacilities(scope, activeCriteria, free, sort) : [], [scope, activeCriteria, free, sort, demo, invalidDuration]);
   const budgetPending = useMemo(() => !invalidDuration && !missingBudgetDuration ? unverifiedBudget(scope, activeCriteria, free) : [],
     [scope, activeCriteria, free, invalidDuration, missingBudgetDuration]);
   const diagnosis = useMemo(() => available && criteria && !matches.length && !invalidDuration && !missingBudgetDuration
@@ -155,7 +148,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     : undefined, [available, criteria, matches.length, invalidDuration, missingBudgetDuration, scope, activeCriteria, free]);
   const blockedConditions = diagnosis?.counts.filter(({ count }) => count === 0).map(({ label }) => label);
   const alternatives = diagnosis?.alternatives.filter(({ facility }) => !budgetPending.some((candidate) => candidate.facility.id === facility.id)) ?? [];
-  const display = matches.length ? matches : travelPending;
+  const display = matches.length ? matches : referencePending;
   const visible = useMemo(() => display.slice(0, limit), [display, limit]);
   const mapFacilities = useMemo(() => mapMarkers(visible.map(({ facility }) => {
     const fee = feeDisplay(feeQuote(facility, useHours));
@@ -170,7 +163,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   const mapEntries = visible.slice(0, 24).map((entry, index) => ({ entry, index }));
   const activeIndex = visible.findIndex(({ facility }) => facility.id === active?.facility.id);
   if (activeIndex >= 24 && active) mapEntries.push({ entry: active, index: activeIndex });
-  const suggestedExamples = demo ? examples : publicExamples;
+  const suggestedExamples = demo ? demoExamples : publicExamples;
 
   async function lookupOrigin(value: string, retry = false) {
     const query = placeQuery(value);
@@ -187,6 +180,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     const timeout = AbortSignal.timeout(6500);
     setLocationInput(query);
     setLookup({ query, status: "loading" });
+    setSort((current) => current === "distance" ? "recommended" : current);
     setSelected(undefined);
     try {
       const response = await fetch("/api/places", {
@@ -213,15 +207,16 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
         pendingLookup.current?.abort();
         setLookup(undefined);
         setLocationInput("");
+        setSort((current) => current === "distance" ? "recommended" : current);
       }
     }
     setError("");
     setIntent(next);
-    setCriteria({ ...next, mode: next.mode ?? "대중교통" });
+    setCriteria(next);
     setAppliedChange("");
     setDuration(next.useHours?.toString() ?? "");
     if (!continuation) setFree(false);
-    if (!continuation || next.cheapest !== intent.cheapest) setSort(next.cheapest ? "fee" : "time");
+    if (!continuation || next.cheapest !== intent.cheapest) setSort(next.cheapest ? "fee" : "recommended");
     setSelected(undefined);
     setLimit(12);
   }
@@ -234,13 +229,13 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     const { patch } = basic;
     if (!Object.keys(patch).length) { setError("변경할 조건을 알려 주세요. 예: 참석 인원을 30명으로 변경"); return; }
     const previous = continuation && criteria
-      ? { ...intent, ...criteria, mode: intent.mode, useHours, origin: lookup?.query || criteria.origin, region }
+      ? { ...intent, ...criteria, useHours, origin: lookup?.query || criteria.origin, region }
       : {};
     if (continuation && patch.freePreference) setFree(false);
     const next = mergeIntent(previous, patch);
     if (!next.type) { setError("시설 유형이나 이용 목적을 알려 주세요. 예: 직원 교육 장소를 찾아줘."); return; }
-    if ((next.maxMinutes !== undefined || next.maxDistance !== undefined) && !next.origin) {
-      setError("이동시간이나 직선거리 조건과 함께 출발 장소를 입력해 주세요.");
+    if (next.maxDistance !== undefined && !next.origin) {
+      setError("직선거리 조건과 함께 출발 장소를 입력해 주세요.");
       return;
     }
     applyIntent(next, continuation, example);
@@ -262,7 +257,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     setQueryRegion("");
     setDuration("");
     setFree(false);
-    setSort("time");
+    setSort("recommended");
     setSelected(undefined);
     setAppliedChange("");
     setLimit(12);
@@ -275,9 +270,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
   }
 
   const conditions = criteria && [
-    ["기준 위치", activeCriteria.origin ?? "미지정"],
-    ["이동수단", intent.mode ?? "미지정"],
-    ["이동시간", criteria.maxMinutes ? `${criteria.maxMinutes}분 이내` : "제한 없음"],
+    ["기준 출발지", resolvedOrigin?.name ?? (activeCriteria.origin && !demo ? activeCriteria.origin + " (좌표 미확정)" : activeCriteria.origin) ?? "미지정"],
+    ...(!demo ? [["검색 지역", region || "전국"]] : []),
     ["시설 유형", criteria.type],
     ...(intent.purpose ? [["이용 목적", intent.purpose]] : []),
     ...(criteria.maxDistance !== undefined ? [["최대 직선거리", `${criteria.maxDistance}km`]] : []),
@@ -305,13 +299,13 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
       <main>
         <section className="hero" aria-labelledby="hero-title">
           <div className="shell hero-inner">
-            <span className="hero-label"><Sparkles size={16} aria-hidden="true" /> 자연어 공공시설 검색</span>
+            <span className="hero-label"><Sparkles size={16} aria-hidden="true" /> 맞춤형 공공자원 추천 서비스</span>
             <h1 id="hero-title">말하면 찾아주는<br /><strong>나만의 공공자원</strong></h1>
-            <p>필요한 시설과 이용 인원, 예산을 평소 말하듯 입력해 보세요.</p>
+            <p>원하는 시설과 이용 조건을 입력하면 전국의 공공시설을 맞춤 추천해 드립니다.</p>
             <form className="search-box" onSubmit={submit} role="search">
               <label htmlFor="query" className="sr-only">공공시설 검색 조건</label>
               <textarea id="query" rows={2} maxLength={queryLimit} value={input}
-                aria-invalid={Boolean(error)} aria-describedby={error ? "search-error" : "search-help"}
+                aria-invalid={Boolean(error)} aria-describedby={error ? "search-error origin-help" : "search-help origin-help"}
                 placeholder={`예: ${suggestedExamples[0].query}`}
                 onChange={(event) => { setInput(event.target.value); setError(""); }} />
               <div className="search-actions">
@@ -319,6 +313,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                 <button type="submit" className="primary"><Search size={18} aria-hidden="true" /> 시설 찾기</button>
               </div>
             </form>
+            <p id="origin-help" className="origin-help">{demo ? "가상 데모에서는 시설과 요금을 비교할 수 있습니다." : "출발지를 기준으로 검색하려면 ‘서울역에서’, ‘부산역에서’와 같이 입력해 주세요. 가까운 시설을 직선거리 기준으로 추천합니다."}</p>
             {error && <p className="error" id="search-error" role="alert">{error}</p>}
             <div className="examples">
               <span>예시 검색</span>
@@ -330,24 +325,24 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
         </section>
         <div className="shell workspace">
           <aside className="notice"><Info size={19} aria-hidden="true" /><span>
-            {demo ? <><strong>데모 모드</strong> · 시설, 요금, 이동시간 및 위치는 가상입니다.</> : <>
+            {demo ? <><strong>데모 모드</strong> · 시설, 요금과 위치는 가상입니다.</> : <>
               <strong>공공데이터 CSV</strong> · <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 이용합니다. 공유누리 공식 실시간 정보는 제공하지 않습니다.
             </>}
           </span><button type="button" className="source-switch" onClick={toggle}>{demo ? "공공데이터 보기" : "가상 데모 보기"}</button></aside>
-          {!available && <p className="reservation-note" role="status">공공데이터 파일을 불러올 수 없습니다. README의 CSV 변환 절차를 확인하거나 가상 데모를 선택해 주세요.</p>}
+          {!available && <p className="reservation-note" role="status">공공시설 정보를 불러오지 못했습니다. 잠시 후 새로고침하거나 가상 데모를 둘러보세요.</p>}
           {conditions && <section className="conditions" aria-labelledby="conditions-title">
             <h2 id="conditions-title"><Sparkles size={19} aria-hidden="true" /> 검색 조건 분석</h2>
             <dl>{conditions.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
             {intent.inferredType && <label className="inferred-type">이용 목적에서 추론한 시설 유형
               <select value={criteria?.type} onChange={(event) => {
                 const type = publicTypes.find((value) => value === event.target.value);
-                if (type) applyIntent({ ...intent, ...criteria, mode: intent.mode, type, useHours, inferredType: false,
+                if (type) applyIntent({ ...intent, ...criteria, type, useHours, inferredType: false,
                   alternatives: (intent.alternatives ?? []).filter((value) => value !== type) }, true);
               }}>{publicTypes.map((type) => <option key={type}>{type}</option>)}</select>
             </label>}
             {!!intent.alternatives?.length && <div className="examples" aria-label="대체 시설 유형">
               {intent.alternatives.map((type) => <button key={type} type="button" onClick={() =>
-                applyIntent({ ...intent, ...criteria, mode: intent.mode, type, useHours, inferredType: false,
+                applyIntent({ ...intent, ...criteria, type, useHours, inferredType: false,
                   alternatives: [criteria?.type, ...intent.alternatives!].filter((value): value is NonNullable<Criteria["type"]> => !!value && value !== type) }, true)}>
                 {type}로 변경
               </button>)}
@@ -374,7 +369,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               placeIssue ? placeMessages[placeIssue] : resolvedOrigin ? <>{resolvedOrigin.name} · {resolvedOrigin.address}{resolvedOrigin.source && <> · <a href={resolvedOrigin.source.url} target="_blank" rel="noopener noreferrer">{resolvedOrigin.source.label}</a></>}</> :
               placeOptions?.length === 0 ? "현재 지원하는 장소에 없습니다. 대전역처럼 가까운 역 이름으로 다시 검색하거나 시설 목록을 계속 이용해 주세요." :
               placeOptions?.length ? "검색된 장소 중 출발지를 선택해 주세요." :
-              "전국 주요 역을 검색할 수 있습니다. 검색 문장에 역 이름을 포함하거나 여기에서 선택하세요."}</p>
+              "출발지가 설정되지 않았습니다. 직선거리로 비교하려면 여기에서 가까운 역을 찾아 주세요."}</p>
             {lookup && placeOptions && placeOptions.length > 1 && <ul className="place-options" aria-label="검색된 출발지">
               {placeOptions.map((place) => <li key={place.id}><button type="button"
                 aria-pressed={resolvedOrigin?.id === place.id} onClick={() => { setLookup({ ...lookup, chosen: place }); setSelected(undefined); setLimit(12); }}>
@@ -400,7 +395,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               <div className="section-heading">
                 <div>
                   <h2 id="results-title" ref={resultsHeading} tabIndex={-1}>{criteria ? (!demo && activeCriteria.origin && !resolvedOrigin ? "시설 검색 결과" : "추천 시설") : demo ? "데모 시설 둘러보기" : "전국 공공시설 둘러보기"}</h2>
-                  <p role="status">{matches.length}개 시설{travelPending.length > 0 && ` · 조건 미검증 ${travelPending.length}곳`}{budgetPending.length > 0 && ` · 예산 확인 필요 ${budgetPending.length}곳`}</p>
+                  <p role="status">{matches.length}개 시설{referencePending.length > 0 && ` · 조건 미검증 ${referencePending.length}곳`}{budgetPending.length > 0 && ` · 예산 확인 필요 ${budgetPending.length}곳`}</p>
                   {appliedChange && <p role="status">{appliedChange}</p>}
                 </div>
                 <div className="filters">
@@ -408,7 +403,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                     disabled={onlyFree} onChange={(event) => setFree(event.target.checked)} /> 무료만</label>
                   <label className="sort"><ArrowDownUp size={15} aria-hidden="true" /><span className="sr-only">추천 시설 정렬</span>
                     <select value={sort} onChange={(event) => setSort(event.target.value as Sort)}>
-                      <option value="time">{demo && activeCriteria.origin ? "이동시간순" : resolvedOrigin ? "직선거리순" : "기본순"}</option>
+                      <option value="recommended">{resolvedOrigin ? "추천순" : "기본순"}</option>
+                      {resolvedOrigin && <option value="distance">직선거리순</option>}
                       <option value="fee">{useHours === undefined ? "낮은 1시간 이용요금순" : "낮은 총 예상 요금순"}</option><option value="capacity">높은 수용인원순</option>
                     </select>
                   </label>
@@ -417,7 +413,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               <p className="reservation-note">예약 가능 여부는 이용 날짜와 시작 시간을 정한 뒤 시설에 확인해 주세요.</p>
               {diagnosis && <div className="empty diagnosis">
                 <h3>{budgetPending.length ? "모든 조건을 충족한다고 확인된 시설이 없어요" : "모든 조건을 충족하는 시설이 없어요"}</h3>
-                <p>{!demo && activeCriteria.maxMinutes !== undefined ? "교통 경로 API가 연결되지 않아 이동시간 조건을 확인할 수 없습니다." : blockedConditions?.length
+                <p>{blockedConditions?.length
                   ? `충족하는 시설이 없는 조건 · ${blockedConditions.join(", ")}`
                   : "각 조건을 충족하는 시설은 있지만 모든 조건을 동시에 충족하는 시설은 없습니다."}</p>
                 <p>같은 유형의 시설 {diagnosis.typeCount}곳을 조회했습니다. 개별 건수는 해당 조건만, 누적 건수는 위에서부터 조건을 차례로 적용한 결과입니다.</p>
@@ -429,7 +425,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                   <p>나머지 조건과 수용인원은 유지합니다.</p>
                   <ul>{diagnosis.relaxations.map(({ key, label, current, next, nextLabel, count }) => (
                     <li key={key}>
-                      {next === undefined ? <p>{!demo && key === "maxMinutes" ? "이동시간 완화 효과는 경로 데이터가 있어야 계산할 수 있습니다." : `${label}만 완화했을 때 확인되는 추가 시설은 0곳입니다.`}</p> : <>
+                      {next === undefined ? <p>{`${label}만 완화했을 때 확인되는 추가 시설은 0곳입니다.`}</p> : <>
                         <p>{label} {current} → {nextLabel} · {count}곳 추가</p>
                         <button type="button" onClick={() => {
                           setCriteria((current) => current && { ...current, [key]: next });
@@ -445,10 +441,10 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                 {alternatives.length > 0 && <section>
                   <h4>참고용 대안</h4>
                   <p>미충족 조건이 적은 시설부터 표시합니다.</p>
-                  <ul>{alternatives.map(({ facility, minutes, failures }) => (
+                  <ul>{alternatives.map(({ facility, failures }) => (
                     <li key={facility.id}>
                       <strong>{facility.name}</strong>
-                      <p>{facility.capacity === null ? "수용인원 확인 필요" : `${facility.capacity}명 수용`}{minutes !== undefined && ` · 약 ${minutes}분`} · {isFree(facility) ? "무료" : facility.tariff?.kind === "paid" ? "유료" : facility.fee === null ? "요금 확인 필요" : `시간당 ${formatWon(facility.fee)}`}</p>
+                      <p>{facility.capacity === null ? "수용인원 확인 필요" : `${facility.capacity}명 수용`} · {isFree(facility) ? "무료" : facility.tariff?.kind === "paid" ? "유료" : facility.fee === null ? "요금 확인 필요" : `시간당 ${formatWon(facility.fee)}`}</p>
                       <ul className="unmet" aria-label="충족하지 못한 조건">
                         {failures.map(({ key, detail }) => <li key={key}>{detail}</li>)}
                       </ul>
@@ -457,11 +453,10 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                 </section>}
               </div>}
               {available && !criteria && matches.length === 0 && !invalidDuration && <div className="empty"><p>조건에 맞는 시설이 없어요.</p></div>}
-              {!matches.length && travelPending.length > 0 && <div className="unverified-heading"><h3>{needsScheduleCheck ? "이용 조건 미검증 시설" : "이동시간 미검증 시설"}</h3>
-                <p>{criteria?.maxMinutes !== undefined && "교통 경로를 확인할 수 없습니다. 표시된 거리는 직선거리입니다. "}
-                  {needsScheduleCheck && "희망 일정이나 추가 필수 조건은 시설에 확인해 주세요."}</p></div>}
+              {!matches.length && referencePending.length > 0 && <div className="unverified-heading"><h3>이용 조건 미검증 시설</h3>
+                <p>희망 일정이나 추가 필수 조건은 시설에 확인해 주세요.</p></div>}
               <ol className="cards">
-                {visible.map(({ facility, minutes, distance, hourlyFee }, index) => {
+                {visible.map(({ facility, distance, hourlyFee }, index) => {
                   const quote = feeQuote(facility, useHours);
                   const fee = feeDisplay(quote);
                   return (
@@ -474,8 +469,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                     </div>
                     <dl className="stats">
                       <div><dt><Users size={15} aria-hidden="true" /> 수용인원</dt><dd>{facility.capacity === null ? "확인 필요" : `${facility.capacity}명`}</dd></div>
-                      <div><dt><Clock3 size={15} aria-hidden="true" /> {distance === undefined ? "이동시간" : "직선거리"}</dt><dd>
-                        {distance !== undefined ? `${activeCriteria.origin}에서 ${distance.toFixed(1)}km` : minutes !== undefined ? `약 ${minutes}분` : activeCriteria.origin ? "미검증" : "출발지 미지정"}</dd></div>
+                      {!demo && <div><dt><MapPin size={15} aria-hidden="true" /> 직선거리</dt><dd>
+                        {distance !== undefined ? distance.toFixed(1) + "km" : resolvedOrigin ? "시설 좌표 확인 필요" : "출발지 미설정"}</dd></div>}
                       <div><dt><Wallet size={15} aria-hidden="true" /> {demo ? "시간당 이용요금" : "기본 이용요금"}</dt><dd>{feeLabel(facility, hourlyFee)}</dd></div>
                       <div><dt>희망 이용시간</dt><dd>{useHours === undefined ? "미지정" : `${useHours}시간`}</dd></div>
                       <div><dt>{fee.label}</dt><dd>{fee.value}</dd></div>
@@ -483,9 +478,8 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                     <FeeSummary facility={facility} useHours={useHours} quote={quote} />
                     <p className="recommendation"><strong>{matches.length ? "추천 이유" : "후보 정보"}</strong> {[
                       facility.capacity !== null && `${facility.capacity}명 수용`,
-                      minutes !== undefined && `${activeCriteria.origin}에서 ${activeCriteria.mode} 약 ${minutes}분`,
                       isFree(facility) && "무료 이용",
-                      !matches.length && (needsScheduleCheck ? "이용 조건 미검증" : "이동시간 미검증"),
+                      !matches.length && "이용 조건 미검증",
                       criteria?.freePreference === "prefer" && (facility.tariff?.kind === "paid" || (facility.fee ?? 0) > 0) && "유료 대안",
                       facility.maxUseHours !== undefined && `최대 ${facility.maxUseHours}시간 이용`,
                     ].filter(Boolean).join(" · ") || `${facility.type} 유형 일치`}</p>
@@ -498,12 +492,12 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
               {budgetPending.length > 0 && <section className="budget-pending" aria-labelledby="budget-pending-title">
                 <div className="unverified-heading"><h3 id="budget-pending-title">예산 확인 필요 시설</h3>
                   <p>등록된 요금 정보만으로는 예산 충족 여부를 확인할 수 없는 시설입니다.</p></div>
-                <ul className="cards">{budgetPending.slice(0, limit).map(({ facility, hourlyFee, budgetChecks, travelUnverified }) => {
+                <ul className="cards">{budgetPending.slice(0, limit).map(({ facility, hourlyFee, budgetChecks }) => {
                   const quote = feeQuote(facility, useHours);
                   const fee = feeDisplay(quote);
                   return <li className="card" key={facility.id}>
                     <h3>{facility.name}</h3>
-                    <p className="facility-source">{facility.area} · {budgetChecks.join(" · ")}{travelUnverified && " · 이동시간 미검증"}</p>
+                    <p className="facility-source">{facility.area} · {budgetChecks.join(" · ")}</p>
                     <dl className="stats">
                       <div><dt>기본 이용요금</dt><dd>{feeLabel(facility, hourlyFee)}</dd></div>
                       <div><dt>{fee.label}</dt><dd>{fee.value}</dd></div>
@@ -531,16 +525,9 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
                 })}
               </div>}
               <div className="map-caption" aria-live="polite">
-                {active ? <><strong>{active.facility.name}</strong><span>{active.facility.area}{active.minutes !== undefined && ` · ${activeCriteria.origin} 출발 약 ${active.minutes}분`}</span>
+                {active ? <><strong>{active.facility.name}</strong><span>{active.facility.area}{active.distance !== undefined && (" · 직선거리 " + active.distance.toFixed(1) + "km")}</span>
                   <span>{active.facility.capacity === null ? "수용인원 확인 필요" : `수용인원 ${active.facility.capacity}명`} · {activeFee?.label} {activeFee?.value}</span>
                   {!demo && validCoordinates(active.facility.coordinates) && <a href={`https://www.openstreetmap.org/?mlat=${active.facility.coordinates.latitude}&mlon=${active.facility.coordinates.longitude}#map=17/${active.facility.coordinates.latitude}/${active.facility.coordinates.longitude}`} target="_blank" rel="noopener noreferrer">OpenStreetMap에서 위치 확인 (새 창)</a>}
-                  {!demo && resolvedOrigin && validCoordinates(active.facility.coordinates) && <a href={
-                    "https://www.google.com/maps/dir/?" + new URLSearchParams({
-                      api: "1", origin: `${resolvedOrigin.coordinates.latitude},${resolvedOrigin.coordinates.longitude}`,
-                      destination: `${active.facility.coordinates.latitude},${active.facility.coordinates.longitude}`,
-                      ...(intent.mode ? { travelmode: intent.mode === "대중교통" ? "transit" : intent.mode === "도보" ? "walking" : "driving" } : {}),
-                    })
-                  } target="_blank" rel="noopener noreferrer">외부 지도에서 길찾기 확인 (새 창)</a>}
                 </> : <span>{resolvedOrigin ? `출발지 · ${resolvedOrigin.name}` : "표시할 시설이 없습니다."}</span>}
               </div>
             </section>
