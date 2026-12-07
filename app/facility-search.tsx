@@ -341,16 +341,16 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
     <>
       <header className="site-header">
         <div className="shell flex items-center justify-between gap-3">
-          <a className="brand" href="/"><span className="brand-icon"><Building2 size={21} aria-hidden="true" /></span><span>공공이음</span></a>
+          <a className="brand" href="/" aria-label="공유누리 메이트 홈"><span className="brand-icon"><Building2 size={21} aria-hidden="true" /></span>공유누리 <span lang="en">Mate</span></a>
           <span className="demo-badge">공모전 시제품</span>
         </div>
       </header>
       <main>
         <section className="hero" aria-labelledby="hero-title">
           <div className="shell hero-inner">
-            <span className="hero-label"><Sparkles size={16} aria-hidden="true" /> 맞춤형 공공자원 추천 서비스</span>
+            <span className="hero-label"><Sparkles size={16} aria-hidden="true" /> 맞춤형 공공자원 검색 도우미</span>
             <h1 id="hero-title">말하면 찾아주는<br /><strong>나만의 공공자원</strong></h1>
-            <p>원하는 시설과 이용 조건을 입력하면 전국의 공공시설을 맞춤 추천해 드립니다.</p>
+            <p>위치부터 인원, 이용시간, 예산까지 원하는 조건에 맞는 공공시설을 찾아드립니다.</p>
             <form className="search-box" onSubmit={submit} role="search">
               <label htmlFor="query" className="sr-only">공공시설 검색 조건</label>
               <textarea id="query" rows={2} maxLength={queryLimit} value={input}
@@ -375,7 +375,7 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
         <div className="shell workspace">
           <aside className="notice"><Info size={19} aria-hidden="true" /><span>
             {demo ? <><strong>데모 모드</strong> · 시설, 요금과 위치는 가상입니다.</> : <>
-              <strong>독립적인 공공시설 추천 서비스</strong> · 공공데이터포털의 <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 활용합니다.
+              <strong>공유누리 메이트 추천 데이터</strong> · 공공데이터포털의 <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 활용합니다.
             </>}
           </span><button type="button" className="source-switch" onClick={toggle}>{demo ? "공공데이터 보기" : "가상 데모 보기"}</button></aside>
           {!available && <p className="reservation-note" role="status">공공시설 정보를 불러오지 못했습니다. 잠시 후 새로고침하거나 가상 데모를 둘러보세요.</p>}
@@ -598,7 +598,10 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
           </div>
         </div>
       </main>
-      <footer><div className="shell">공공이음 <span lang="en">Gonggong Ieum</span><span>국민과 공공자원을 잇다</span></div></footer>
+      <footer><div className="shell">
+        공유누리 메이트 <span lang="en">eShare Mate</span><span>당신에게 꼭 맞는 공공자원 검색 파트너</span>
+        <p className="mt-2 text-sm font-normal">본 서비스는 공유누리의 검색 편의성 개선을 위해 공개 공공데이터를 활용하여 개발한 공모전 시제품으로, 공유누리 공식 서비스와는 별개입니다.</p>
+      </div></footer>
     </>
   );
 }

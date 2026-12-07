@@ -1,4 +1,4 @@
-# 공공이음 개발 원칙
+# 공유누리 메이트 개발 원칙
 
 - 사용자 화면과 실행 안내는 이해하기 쉬운 한국어로 작성한다.
 - Next.js App Router, TypeScript, Tailwind CSS, Lucide를 사용하고 Vercel에서 빌드할 수 있게 유지한다.
