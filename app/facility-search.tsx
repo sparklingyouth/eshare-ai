@@ -5,6 +5,7 @@ import dynamic from "next/dynamic";
 import { ArrowDownUp, Building2, Info, MapPin, Search, Sparkles, Users, Wallet } from "lucide-react";
 import { facilities as demoFacilities } from "../lib/demo";
 import { analyzeIntent, mergeIntent, queryLimit, queryText, type IntentPatch } from "../lib/conversation";
+import { budgetBoundary } from "../lib/budget";
 import { feeQuote, isFree, mapPosition, publicTypes, type Facility, type FeeQuote } from "../lib/facility";
 import { mapMarkers } from "../lib/map-model";
 import { addressRegion, originCategories, placeMessages, placeQuery, placeSearchKey, validCoordinates, type Place, type PlaceError, type PlaceResponse, type RegisteredOrigin } from "../lib/places";
@@ -174,8 +175,8 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
   const onlyFree = criteria?.freePreference === "only";
   const matches = useMemo(() => invalidDuration ? [] : recommend(scope, activeCriteria, free, sort), [scope, activeCriteria, free, sort, invalidDuration]);
   const referencePending = useMemo(() => !demo && !invalidDuration ? referenceFacilities(scope, activeCriteria, free, sort) : [], [scope, activeCriteria, free, sort, demo, invalidDuration]);
-  const budgetPending = useMemo(() => !invalidDuration && !missingBudgetDuration ? unverifiedBudget(scope, activeCriteria, free) : [],
-    [scope, activeCriteria, free, invalidDuration, missingBudgetDuration]);
+  const budgetPending = useMemo(() => !invalidDuration ? unverifiedBudget(scope, activeCriteria, free) : [],
+    [scope, activeCriteria, free, invalidDuration]);
   const diagnosis = useMemo(() => available && criteria && !matches.length && !invalidDuration && !missingBudgetDuration
     ? analyzeSearch(scope, activeCriteria, free)
     : undefined, [available, criteria, matches.length, invalidDuration, missingBudgetDuration, scope, activeCriteria, free]);
@@ -278,7 +279,9 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
       : {};
     if (continuation && patch.freePreference) setFree(false);
     const next = mergeIntent(previous, patch);
-    if (!next.type) { setError("시설 유형이나 이용 목적을 알려 주세요. 예: 직원 교육 장소를 찾아줘."); return; }
+    if (!next.type && next.totalBudget === undefined && next.maxHourlyFee === undefined) {
+      setError("시설 유형이나 이용 목적을 알려 주세요. 예: 직원 교육 장소를 찾아줘."); return;
+    }
     if (next.maxDistance !== undefined && !next.origin) {
       setError("직선거리 조건과 함께 출발 장소를 입력해 주세요.");
       return;
@@ -318,7 +321,7 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
   const conditions = criteria && [
     ["기준 출발지", resolvedOrigin?.name ?? (activeCriteria.origin && !demo ? activeCriteria.origin + " (좌표 미확정)" : activeCriteria.origin) ?? "미지정"],
     ...(!demo ? [["검색 지역", region || "전국"]] : []),
-    ["시설 유형", criteria.type],
+    ["시설 유형", criteria.type ?? "전체 시설"],
     ...(intent.purpose ? [["이용 목적", intent.purpose]] : []),
     ...(criteria.maxDistance !== undefined ? [["최대 직선거리", `${criteria.maxDistance}km`]] : []),
     ...(criteria.date || criteria.startTime || criteria.timeWindow ? [["희망 일정", [criteria.date, criteria.startTime, criteria.timeWindow].filter(Boolean).join(" · ")]] : []),
@@ -327,8 +330,8 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
     ...(intent.preferred?.length ? [["선호 조건", intent.preferred.filter((value) => value !== "무료 시설 우선" || criteria.freePreference === "prefer").join(" · ") || "선호 없음"]] : []),
     ["수용인원", criteria.people ? `${criteria.people}명 이상` : "제한 없음"],
     ["희망 이용시간", useHours === undefined ? "미지정" : `${useHours}시간`],
-    ["1시간 이용요금 상한", criteria.maxHourlyFee === undefined ? "제한 없음" : formatWon(criteria.maxHourlyFee)],
-    ["총 이용예산", criteria.totalBudget === undefined ? "제한 없음" : formatWon(criteria.totalBudget)],
+    ["1시간 이용요금 상한", criteria.maxHourlyFee === undefined ? "제한 없음" : budgetBoundary(criteria.maxHourlyFee, criteria.hourlyFeeExclusive)],
+    ["총 이용예산", criteria.totalBudget === undefined ? "제한 없음" : budgetBoundary(criteria.totalBudget, criteria.totalBudgetExclusive)],
     ["무료 선호", free || onlyFree ? "무료만" : criteria.freePreference === "prefer" ? "무료 우선" : "선호 없음"],
   ];
   const placeOptions = lookup?.result && "places" in lookup.result ? lookup.result.places : undefined;
@@ -397,7 +400,7 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
               <ol aria-label="이번 검색의 질문">{turns.map((turn, index) => <li key={index}>{turn}</li>)}</ol>
               <form onSubmit={(event) => { event.preventDefault(); search(followUp, false, true); }}>
                 <label htmlFor="follow-up">추가 질문</label>
-                <input id="follow-up" maxLength={queryLimit} value={followUp} onChange={(event) => setFollowUp(event.target.value)} placeholder="예: 그중 무료인 곳만 보여줘" />
+                <input id="follow-up" maxLength={queryLimit} value={followUp} onChange={(event) => setFollowUp(event.target.value)} placeholder="예: 5만원 이내로 변경해 줘" />
                 <button type="submit" className="source-switch">조건 변경</button>
                 <button type="button" className="source-switch" onClick={resetSearch}>검색 초기화</button>
               </form>
@@ -446,7 +449,7 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
               onChange={(event) => setDuration(event.target.value)} />
             <span>시간</span>
             <p id="duration-help" role={invalidDuration ? "alert" : undefined}>
-              {invalidDuration ? useHoursError : missingBudgetDuration ? "총 예산을 비교하려면 이용시간을 입력해 주세요." : "이용시간을 바꾸면 총 예상 이용요금과 추천 결과가 갱신됩니다."}
+              {invalidDuration ? useHoursError : missingBudgetDuration ? "유료 시설의 총요금을 예산과 비교하려면 이용시간을 입력해 주세요." : "이용시간을 바꾸면 총 예상 이용요금과 추천 결과가 갱신됩니다."}
             </p>
           </div>
           <div className="results-layout">
@@ -487,7 +490,9 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
                       {next === undefined ? <p>{`${label}만 완화했을 때 확인되는 추가 시설은 0곳입니다.`}</p> : <>
                         <p>{label} {current} → {nextLabel} · {count}곳 추가</p>
                         <button type="button" onClick={() => {
-                          setCriteria((current) => current && { ...current, [key]: next });
+                          setCriteria((current) => current && {
+                            ...current, [key]: next, [key === "totalBudget" ? "totalBudgetExclusive" : "hourlyFeeExclusive"]: false,
+                          });
                           setAppliedChange(`${label} 상한을 ${nextLabel}(으)로 변경했습니다.`);
                           setSelected(undefined);
                           setLimit(12);
@@ -550,7 +555,7 @@ function SearchScreen({ facilities, demo, available, today, origins, toggle }: {
               </ol>
               {budgetPending.length > 0 && <section className="budget-pending" aria-labelledby="budget-pending-title">
                 <div className="unverified-heading"><h3 id="budget-pending-title">예산 확인 필요 시설</h3>
-                  <p>등록된 요금 정보만으로는 예산 충족 여부를 확인할 수 없는 시설입니다.</p></div>
+                  <p>이용시간이 없거나 등록 요금이 불완전한 시설입니다. 참고용 추정 금액은 예산 충족 판정에 사용하지 않습니다.</p></div>
                 <ul className="cards">{budgetPending.slice(0, limit).map(({ facility, hourlyFee, budgetChecks }) => {
                   const quote = feeQuote(facility, useHours);
                   const fee = feeDisplay(quote);

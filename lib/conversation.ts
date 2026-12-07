@@ -1,5 +1,6 @@
 import { publicTypes, type FacilityType } from "./facility";
 import { parseQuery, type Criteria } from "./search";
+import { budgetBoundary } from "./budget";
 
 export const queryLimit = 1000;
 export type IntentPatch = Partial<Criteria> & {
@@ -84,8 +85,8 @@ export function analyzeIntent(query: string, options: { demo?: boolean; regions?
   if (optionalEquipment.length) explicit.preferredAmenities = [...new Set(optionalEquipment)];
   const required = [
     ...(explicit.freePreference === "only" ? ["무료 시설만"] : []),
-    ...(explicit.totalBudget !== undefined ? [`총예산 ${explicit.totalBudget}원 이하`] : []),
-    ...(explicit.maxHourlyFee !== undefined ? [`1시간 이용요금 ${explicit.maxHourlyFee}원 이하`] : []),
+    ...(explicit.totalBudget !== undefined ? [`총예산 ${budgetBoundary(explicit.totalBudget, explicit.totalBudgetExclusive)}`] : []),
+    ...(explicit.maxHourlyFee !== undefined ? [`1시간 이용요금 ${budgetBoundary(explicit.maxHourlyFee, explicit.hourlyFeeExclusive)}`] : []),
     ...(explicit.maxDistance !== undefined ? [`직선거리 ${explicit.maxDistance}km 이내`] : []),
     ...(explicit.people !== undefined ? [`수용인원 ${explicit.people}명 이상`] : []),
     ...amenities,
@@ -109,6 +110,8 @@ export function mergeIntent(previous: IntentPatch, patch: IntentPatch): IntentPa
   return {
     ...previous,
     ...(patch.type ? { alternatives: [] } : {}),
+    ...(patch.totalBudget !== undefined ? { totalBudgetExclusive: patch.totalBudgetExclusive } : {}),
+    ...(patch.maxHourlyFee !== undefined ? { hourlyFeeExclusive: patch.hourlyFeeExclusive } : {}),
     ...patch,
     ...(patch.amenities ? { amenities: [...new Set([...(previous.amenities ?? []), ...patch.amenities])] } : {}),
     ...(patch.preferredAmenities ? { preferredAmenities: [...new Set([...(previous.preferredAmenities ?? []), ...patch.preferredAmenities])] } : {}),

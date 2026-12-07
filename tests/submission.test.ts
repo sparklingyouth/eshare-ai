@@ -33,9 +33,8 @@ test("배포용 스냅샷과 세 가지 출발지 예시는 실제 시설과 사
       validCoordinates(facility.coordinates) && distance !== undefined));
     if (index === 0) {
       assert.equal(patch.useHours, 4);
-      assert.equal(patch.freePreference, "prefer");
-      assert.ok(isFree(matches[0].facility));
-      assert.equal(matches[0].totalFee, 0);
+      assert.equal(patch.totalBudget, 200000);
+      assert.ok(matches.every(({ totalFee }) => totalFee !== undefined && totalFee <= 200000));
       assert.ok(matches.some(({ totalFee }) => totalFee !== undefined && totalFee > 0));
     }
     if (index === 2) assert.ok(matches.every(({ facility }) => isFree(facility)));

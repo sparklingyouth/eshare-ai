@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { facilities } from "../lib/demo";
-import { analyzeSearch, demoExamples, publicExamples, parseQuery, parseUseHours, recommend, unsupportedTravel } from "../lib/search";
+import { analyzeSearch, demoExamples, parseQuery, parseUseHours, recommend, unsupportedTravel } from "../lib/search";
 
 test("서울역 예시의 다섯 조건을 추출하고 경계 인원을 포함한다", () => {
   const result = parseQuery("서울역에서 회의실을 찾아줘. 참석 인원은 20명이야.");
@@ -28,8 +28,8 @@ test("무료 검색과 서로 다른 출발지를 적용한다", () => {
   assert.deepEqual(recommend(facilities, lecture.criteria, false, "recommended").map(({ facility }) => facility.id), [5]);
 });
 
-test("대표 예시는 무료 시설부터 보여 주고 유료 대안도 포함한다", () => {
-  const result = parseQuery(publicExamples[0].query);
+test("무료 우선 검색은 무료 시설부터 보여 주고 유료 대안도 포함한다", () => {
+  const result = parseQuery("서울역에서 가까운 20명 회의실을 4시간 이용할 예정이야. 무료인 곳 위주로 추천해 줘.");
   assert.ok("criteria" in result);
   assert.equal(result.criteria.useHours, 4);
   assert.equal(result.criteria.freePreference, "prefer");
@@ -48,7 +48,7 @@ test("시간당 상한과 총예산을 동시에 적용하고 이용시간 변�
   assert.deepEqual(quotes(4), [[1, 0], [3, 0], [6, 20000]]);
   assert.deepEqual(quotes(3), [[1, 0], [3, 0], [6, 15000], [2, 45000]]);
   assert.deepEqual(quotes(5), [[3, 0], [6, 25000]]);
-  assert.deepEqual(quotes(undefined), []);
+  assert.deepEqual(quotes(undefined), [[1, 0], [3, 0]]);
 });
 
 test("요금 미상은 확인 대상으로 유지하고 무료만 또는 예산 상한에서는 제외한다", () => {

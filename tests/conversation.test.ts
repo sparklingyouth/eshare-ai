@@ -32,7 +32,7 @@ test("복합 조건을 추출하고 필수·선호 및 검증되지 않은 예�
   })) assert.deepEqual(item[key as keyof IntentPatch], value, key);
   assert.deepEqual(item.amenities, ["마이크"]);
   assert.ok(item.preferred?.includes("무료 시설 우선"));
-  assert.ok(item.required?.includes("총예산 50000원 이하"));
+  assert.ok(item.required?.includes("총예산 50,000원 이하"));
   assert.equal(patch("서울특별시에서 강의실을 찾아줘", ["서울특별시"]).region, "서울특별시");
   assert.equal(patch("서울역과 가까우면 좋겠어").origin, "서울역");
   assert.deepEqual(patch("서울역에서 5km 이내인 회의실").unverifiedRequirements, ["5km 이내"]);

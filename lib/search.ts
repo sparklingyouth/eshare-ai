@@ -1,5 +1,6 @@
 import { estimateFee, isFree, origins, types, type Facility, type FacilityType } from "./facility";
 import { extractOrigin, straightDistance, type Coordinates } from "./places";
+import { budgetBoundary, parseBudgets } from "./budget";
 
 export type Criteria = {
   origin?: string;
@@ -9,7 +10,9 @@ export type Criteria = {
   people?: number;
   useHours?: number;
   maxHourlyFee?: number;
+  hourlyFeeExclusive?: boolean;
   totalBudget?: number;
+  totalBudgetExclusive?: boolean;
   freePreference?: "prefer" | "only";
   cheapest?: boolean;
   amenities?: string[];
@@ -23,7 +26,7 @@ export type Criteria = {
 export type Sort = "recommended" | "distance" | "fee" | "capacity";
 
 export const publicExamples = [
-  { label: "서울역 출발 · 20명 · 4시간 회의실", query: "서울역에서 가까운 회의실을 찾아줘. 참석 인원은 20명이고, 4시간 이용할 예정이야. 무료인 곳 위주로 추천해 줘." },
+  { label: "서울역 출발 · 20명 · 4시간 회의실", query: "서울역에서 가까운 20명 회의실을 4시간 이용하고 싶어. 20만원 이내로 찾아줘" },
   { label: "대전역 출발 · 30명 강의실", query: "대전역에서 가까운 강의실을 찾아줘. 참석 인원은 30명이야." },
   { label: "부산역 출발 · 무료 다목적실", query: "부산역에서 가까운 무료 다목적실을 찾아줘." },
 ];
@@ -37,27 +40,12 @@ export const demoExamples = [
 export const unsupportedTravel = "이동수단과 이동시간 조건은 지원하지 않습니다. 이 검색은 적용되지 않았습니다. 해당 조건을 빼고 다시 검색하면 출발지 기준 직선거리로 비교할 수 있습니다.";
 
 export const useHoursError = "희망 이용시간을 0보다 큰 숫자로 입력해 주세요. 예: 4시간, 1.5시간";
-const budgetError = "예산을 0원 이상의 금액으로 입력해 주세요. 예: 시간당 5,000원, 총 5만 원";
 
 export function parseUseHours(value: string): number | undefined {
   const hours = Number(value);
   if (/^(?:\d+(?:\.\d+)?|\.\d+)$/u.test(value) && hours > 0 && Number.isSafeInteger(Math.ceil(hours))) {
     return hours;
   }
-}
-
-const hourlyPrefix = /(?:\d+\s*)?시간\s*당(?:\s*(?:최대|이용요금|요금))*\s*[:은는]?\s*/u;
-const totalPrefix = /(?:총\s*(?:이용\s*예산|이용\s*요금|비용|예산|(?=[+-]?\s*[\d.,가-힣]*\s*(?:만|천)?\s*원))|예산)(?:\s*은|\s*이|\s*:)?\s*/u;
-
-function readBudget(query: string, prefix: RegExp) {
-  const label = prefix.exec(query);
-  if (!label) return undefined;
-  const amount = query.slice(label.index + label[0].length)
-    .match(/^\s*(?:최대\s*)?((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(만|천)?\s*원/u);
-  if (!amount) return NaN;
-  const multiplier = amount[2] === "만" ? 10000 : amount[2] === "천" ? 1000 : 1;
-  const won = Number(amount[1].replaceAll(",", "")) * multiplier;
-  return Number.isSafeInteger(won) ? won : NaN;
 }
 
 export function parseQuery(input: string, { demo = false, regions = [], partial = false }: { demo?: boolean; regions?: string[]; partial?: boolean } = {}): { criteria: Criteria } | { error: string } {
@@ -88,15 +76,16 @@ export function parseQuery(input: string, { demo = false, regions = [], partial 
   if (people !== undefined && (!Number.isSafeInteger(people) || people <= 0)) {
     return { error: "인원은 1 이상의 정수로 입력해 주세요." };
   }
-  if (!type && !partial) return { error: "시설 유형을 알려 주세요. 회의실, 강의실, 강당, 다목적실, 전시실을 검색할 수 있어요." };
-  const maxHourlyFee = readBudget(query, hourlyPrefix);
-  const totalBudget = readBudget(query, totalPrefix);
-  if (Number.isNaN(maxHourlyFee) || Number.isNaN(totalBudget)) return { error: budgetError };
+  const budget = parseBudgets(query);
+  if ("error" in budget) return budget;
+  if (!type && !partial && budget.criteria.totalBudget === undefined && budget.criteria.maxHourlyFee === undefined) {
+    return { error: "시설 유형을 알려 주세요. 회의실, 강의실, 강당, 다목적실, 전시실을 검색할 수 있어요." };
+  }
   const preferFree = /무료[^.!?,。]*?(?:위주|우선|선호)/u.test(query);
   const onlyFree = /무료\s*(?:(?:인\s*)?(?:곳|시설)\s*)?만/u.test(query);
   const freePreference = onlyFree || (!preferFree && query.includes("무료")) ? "only" : preferFree ? "prefer" : undefined;
   const cheapest = /최대한\s*저렴|가장\s*저렴|최저가/u.test(query);
-  return { criteria: { origin, type, people, useHours, maxHourlyFee, totalBudget, freePreference, cheapest } };
+  return { criteria: { origin, type, people, useHours, ...budget.criteria, freePreference, cheapest } };
 }
 
 function quote(facility: Facility, criteria: Criteria) {
@@ -104,7 +93,9 @@ function quote(facility: Facility, criteria: Criteria) {
     facility,
     distance: straightDistance(criteria.originCoordinates, facility.coordinates),
     hourlyFee: estimateFee(facility, 1),
-    totalFee: criteria.useHours === undefined ? undefined : estimateFee(facility, criteria.useHours),
+    totalFee: criteria.useHours === undefined
+      ? criteria.totalBudget !== undefined && isFree(facility) ? 0 : undefined
+      : estimateFee(facility, criteria.useHours),
   };
 }
 
@@ -116,9 +107,9 @@ type Check = { key: CheckKey; label: string; check: (entry: Quote) => Failure | 
 
 const won = (value: number) => `${value.toLocaleString("ko-KR")}원`;
 const upperLimits = {
-  maxHourlyFee: { label: "1시간 이용요금 상한", actual: (entry: Quote) => entry.hourlyFee, format: won, unknown: "1시간 이용요금 확인 필요" },
-  totalBudget: { label: "총 이용예산", actual: (entry: Quote) => entry.totalFee, format: won, unknown: "총 예상 이용요금 확인 필요" },
-} satisfies Record<Limit, { label: string; actual: (entry: Quote) => number | undefined; format: (value: number) => string; unknown: string }>;
+  maxHourlyFee: { label: "1시간 이용요금 상한", actual: (entry: Quote) => entry.hourlyFee, boundary: "hourlyFeeExclusive", unknown: "1시간 이용요금 확인 필요" },
+  totalBudget: { label: "총 이용예산", actual: (entry: Quote) => entry.totalFee, boundary: "totalBudgetExclusive", unknown: "총 예상 이용요금 확인 필요" },
+} as const;
 
 const limitKeys: Limit[] = ["maxHourlyFee", "totalBudget"];
 const amenityText = (value: string) => value.toLowerCase().replace(/[^가-힣a-z0-9]/gu, "").replace(/빔프로젝터/gu, "프로젝터");
@@ -155,13 +146,18 @@ function checksFor(criteria: Criteria, freeOnly: boolean): Check[] {
   for (const key of limitKeys) {
     const limit = criteria[key];
     if (limit === undefined) continue;
-    const { label, actual, format, unknown } = upperLimits[key];
-    checks.push({ key, label: `${label} · ${format(limit)} 이내`, check: (entry) => {
+    const { label, actual, boundary, unknown } = upperLimits[key];
+    const exclusive = criteria[boundary];
+    const maximum = limit - Number(!!exclusive);
+    checks.push({ key, label: `${label} · ${budgetBoundary(limit, exclusive)}`, check: (entry) => {
       const value = actual(entry);
-      if (value === undefined) return { detail: unknown, gap: Infinity };
-      if (value > limit) return {
-        detail: `${label} ${format(value)} · 기준보다 ${format(value - limit)} 초과`,
-        gap: (value - limit) / Math.max(1, limit),
+      if (value === undefined) return {
+        detail: key === "totalBudget" && useHours === undefined ? "총 예상 이용요금 확인 필요 · 이용시간 입력 필요" : unknown,
+        gap: Infinity,
+      };
+      if (value > limit || (exclusive && value === limit)) return {
+        detail: `등록 요금 ${won(value)} · ${label} ${budgetBoundary(limit, exclusive)} 조건 미충족`,
+        gap: (value - maximum) / Math.max(1, limit),
         required: value,
       };
     } });
@@ -217,14 +213,15 @@ export function analyzeSearch(facilities: readonly Facility[], criteria: Criteri
   }>((key) => {
     const current = criteria[key];
     if (current === undefined) return [];
-    const { label, format } = upperLimits[key];
+    const { label, boundary } = upperLimits[key];
+    const currentLabel = budgetBoundary(current, criteria[boundary]);
     const amounts = alternatives.flatMap(({ failures }) => {
       const [failure] = failures;
       return failures.length === 1 && failure.key === key && failure.required !== undefined ? [failure.required] : [];
     });
-    if (!amounts.length) return [{ key, label, current: format(current), next: undefined, nextLabel: undefined, count: 0 }];
+    if (!amounts.length) return [{ key, label, current: currentLabel, next: undefined, nextLabel: undefined, count: 0 }];
     const next = Math.min(...amounts);
-    return [{ key, label, current: format(current), next, nextLabel: format(next), count: amounts.filter((amount) => amount === next).length }];
+    return [{ key, label, current: currentLabel, next, nextLabel: budgetBoundary(next), count: amounts.filter((amount) => amount === next).length }];
   });
   return { counts, typeCount: sameType.length, alternatives: alternatives.slice(0, 3), relaxations };
 }
