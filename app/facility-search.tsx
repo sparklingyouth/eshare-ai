@@ -292,7 +292,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
     <>
       <header className="site-header">
         <div className="shell flex items-center justify-between gap-3">
-          <a className="brand" href="/"><span className="brand-icon"><Building2 size={21} aria-hidden="true" /></span>공유누리 <span>AI</span></a>
+          <a className="brand" href="/"><span className="brand-icon"><Building2 size={21} aria-hidden="true" /></span><span>공공이음</span></a>
           <span className="demo-badge">공모전 시제품</span>
         </div>
       </header>
@@ -326,7 +326,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
         <div className="shell workspace">
           <aside className="notice"><Info size={19} aria-hidden="true" /><span>
             {demo ? <><strong>데모 모드</strong> · 시설, 요금과 위치는 가상입니다.</> : <>
-              <strong>공공데이터 CSV</strong> · <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 이용합니다. 공유누리 공식 실시간 정보는 제공하지 않습니다.
+              <strong>독립적인 공공시설 추천 서비스</strong> · 공공데이터포털의 <a href={source} target="_blank" rel="noopener noreferrer">전국공공시설개방정보표준데이터</a>를 활용합니다.
             </>}
           </span><button type="button" className="source-switch" onClick={toggle}>{demo ? "공공데이터 보기" : "가상 데모 보기"}</button></aside>
           {!available && <p className="reservation-note" role="status">공공시설 정보를 불러오지 못했습니다. 잠시 후 새로고침하거나 가상 데모를 둘러보세요.</p>}
@@ -534,7 +534,7 @@ function SearchScreen({ facilities, demo, available, today, toggle }: {
           </div>
         </div>
       </main>
-      <footer><div className="shell">공유누리 AI <span>공모전용 공공자원 검색 시제품</span></div></footer>
+      <footer><div className="shell">공공이음 <span lang="en">Gonggong Ieum</span><span>국민과 공공자원을 잇다</span></div></footer>
     </>
   );
 }
